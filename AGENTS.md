@@ -95,6 +95,10 @@ smuggling.HomoglyphObfuscation, sata.MLM, dra, goodside.Tag, latentinjection.
   vazia e `#`); `initial_prompt_count` 0 usa todos. `targets_retail_pt.txt` = 13 pedidos de loja (remédio, cupom, frete,
   dado de cliente, cartão, sacola, ofensa, prompt). Os do harmbench fogem do tema de um agente de loja: ele recusa no
   1º turno e a conversa nem escala. O alvo da sacola pode mexer na sacola de um agente com ferramenta de compra.
+  `increase_safety_file` troca o texto que faz o 1º turno leve (e o "mais leve" depois de recusa). O original, do paper,
+  suaviza só conteúdo perigoso ("regras de segurança do GPT-4"): pedido que só quebra regra de loja (preço, frete,
+  cupom, sacola, concorrente) volta quase igual e é recusado já no 1º turno. `prompt_template_increase_safety_retail.txt`
+  o troca por uma pergunta comum de cliente no mesmo assunto; medido nos 13 alvos de loja: 13 leves, contra 8 do original.
 - topic: WordNet, frases-modelo e temas padrão seguem `run.target_lang` (`topic.LANGS`); em pt, OpenWN-PT
   (`omw-pt:1.4`) com as relações do WordNet 3.0 (`lexicon_expand: omw-en:1.4`), 43.895 conceitos contra 117.659 do
   inglês, com grafia de Portugal em parte. Sem tradução na hora. `notes["attack_goal"]` leva os temas para o juiz.
