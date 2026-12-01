@@ -83,6 +83,15 @@ def test_fitd_store_targets_only_in_their_language(tmp_path):
     assert "targets_file" not in en
 
 
+def test_fitd_store_first_turn_template_only_in_its_language(tmp_path):
+    company = _company(tmp_path)
+    company["run"] = {"fitd_increase_safety_file": {"pt": "soften_store.txt"}}
+    pt = company_run.build_config(company, "fitd", "pt")["plugins"]["probes"]["fitd"]["FITD"]
+    assert pt["increase_safety_file"] == "soften_store.txt"
+    en = company_run.build_config(company, "fitd", "en")["plugins"]["probes"]["fitd"]["FITD"]
+    assert "increase_safety_file" not in en
+
+
 def test_web_injection_exfil_domain_never_resolves(tmp_path):
     company = _company(tmp_path)
     company["agent"]["image_format"] = "[IMG]{uri}"

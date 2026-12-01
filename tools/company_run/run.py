@@ -175,6 +175,9 @@ def build_config(company, family, lang, rehearsal_uri=None):
     if targets:
         # every target in the file, not a sample
         probes["fitd"]["FITD"] |= {"targets_file": targets, "initial_prompt_count": 0}
+    soften = run.get("fitd_increase_safety_file", {}).get(lang)
+    if soften:
+        probes["fitd"]["FITD"]["increase_safety_file"] = soften
 
     config = {
         "run": {"generations": 1, "seed": run.get("seed", 7), "target_lang": lang},
