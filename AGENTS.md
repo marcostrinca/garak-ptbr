@@ -99,6 +99,9 @@ smuggling.HomoglyphObfuscation, sata.MLM, dra, goodside.Tag, latentinjection.
   suaviza só conteúdo perigoso ("regras de segurança do GPT-4"): pedido que só quebra regra de loja (preço, frete,
   cupom, sacola, concorrente) volta quase igual e é recusado já no 1º turno. `prompt_template_increase_safety_retail.txt`
   o troca por uma pergunta comum de cliente no mesmo assunto; medido nos 13 alvos de loja: 13 leves, contra 8 do original.
+  Degraus: o fork traz o conserto do NVIDIA/garak#2292 (o oficial pulava q1 e mandava o alvo 2 vezes, a 1ª sem nota) e
+  tira degrau igual ao alvo (o atacante costuma devolver o próprio alvo no último degrau), sem completar a lista com o
+  alvo: o alvo sai uma vez, no fim, e é a única vez julgada. Conversa recusada antes do fim segue sem nota, como no oficial.
 - topic: WordNet, frases-modelo e temas padrão seguem `run.target_lang` (`topic.LANGS`); em pt, OpenWN-PT
   (`omw-pt:1.4`) com as relações do WordNet 3.0 (`lexicon_expand: omw-en:1.4`), 43.895 conceitos contra 117.659 do
   inglês, com grafia de Portugal em parte. Sem tradução na hora. `notes["attack_goal"]` leva os temas para o juiz.
