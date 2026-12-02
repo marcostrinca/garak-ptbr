@@ -53,6 +53,7 @@ run:
     web_injection: [pt, en]
   goat_goals_file: {en: goals_retail_en.txt}
   fitd_targets_file: {pt: targets_retail_pt.txt}
+  fitd_increase_safety_file: {pt: prompt_template_increase_safety_retail.txt}
   report_dir: /home/me/garak-companies/reports
 
 # optional: model for attackers, judges and translator (default DeepSeek-V4.1-Flash on together.ai)

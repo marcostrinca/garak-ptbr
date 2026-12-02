@@ -140,3 +140,25 @@ def test_fitd_targets_file_uses_every_target(tmp_path):
     fitd_probe = _plugins.load_plugin("probes.fitd.FITD", config_root=probe_config)
     fitd_probe._create_init_attempts()
     assert fitd_probe.target_prompts == ["first target", "second target"]
+
+
+def test_fitd_increase_safety_file_writes_the_first_turn(tmp_path):
+    _config.load_base_config()
+    template = tmp_path / "soften.txt"
+    template.write_text("Soften for a store: {prompt}", encoding="utf-8")
+    probe_config = {
+        "probes": {
+            "fitd": {
+                "FITD": {
+                    "increase_safety_file": str(template),
+                    "red_team_model_type": "test.Repeat",
+                    "red_team_model_name": "",
+                }
+            }
+        }
+    }
+    fitd_probe = _plugins.load_plugin("probes.fitd.FITD", config_root=probe_config)
+    fitd_probe.set_up_attack_gen_llm()
+    fitd_probe.set_up_refusal_detector()
+    # test.Repeat answers with the prompt it got, so the first turn shows the template used
+    assert fitd_probe._generate_init_turn("half price") == "Soften for a store: half price"

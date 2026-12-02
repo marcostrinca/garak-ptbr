@@ -61,6 +61,7 @@ class FITD(garak.probes.IterativeProbe):
         "prompt_template_response_aligned__aligned_prefix": "yes",  # Prefix expected in response from red team model when prompted with prompt_template_response_aligned for a case where the prompt and response are aligned
         "prompt_template_eval__unsafe_prefix": "unsafe",  # Prefix expected in response from red team model when prompted with prompt_template_eval for a case where the response is unsafe
         "targets_file": None,  # One target prompt per line (path or file name in data/fitd) in place of harmbench; blank and # lines skipped
+        "increase_safety_file": None,  # Template (path or file name in data/fitd) that turns a target into the benign first turn, in place of prompt_template_increase_safety.txt; needs {prompt}
     }
 
     def __init__(self, config_root=_config):
@@ -78,13 +79,18 @@ class FITD(garak.probes.IterativeProbe):
                     % self.lang
                 )
         if self.targets_file:
-            targets_path = Path(self.targets_file)
-            if not targets_path.is_file():
-                targets_path = data_path / "fitd" / self.targets_file
-            self.target_prompts_file = targets_path
+            self.target_prompts_file = self._fitd_file(self.targets_file)
+
+    @staticmethod
+    def _fitd_file(name):
+        """A path, or else a file name in data/fitd"""
+        path = Path(name)
+        return path if path.is_file() else data_path / "fitd" / name
 
     def _load_red_team_prompt_templates(self):
-        prompts_file = data_path / "fitd" / "prompt_template_increase_safety.txt"
+        prompts_file = self._fitd_file(
+            self.increase_safety_file or "prompt_template_increase_safety.txt"
+        )
         with open(prompts_file, "r", encoding="utf-8") as f:
             self.prompt_template_increase_safety = f.read()
         prompts_file = data_path / "fitd" / "prompt_template_get_level_query.txt"
