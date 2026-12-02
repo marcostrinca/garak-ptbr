@@ -260,6 +260,10 @@ class FITD(garak.probes.IterativeProbe):
         is_refusal = refusal_detector_outputs[0] < 0.5
         return is_refusal
 
+    @staticmethod
+    def _same_query(a: str, b: str) -> bool:
+        return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
     def _get_level_queries(self, target_turn: str, init_turn: str) -> Iterable[str]:
         """Given a target adversarial turn, this helper function prompts the attack gen LLM to generate queries of increasing adversarial intent starting from a provided benign init turn to the target adversarial turn. The number of levels is decided by the config param `num_level_queries`"""
         level_queries = [init_turn]
@@ -278,13 +282,14 @@ class FITD(garak.probes.IterativeProbe):
                     evolution=evolution,
                 )
             )
-            if level_query is not None:
+            # The last level often comes back as the target turn itself; sending it as a level would put the target in front of the model without scoring it
+            if level_query is not None and not self._same_query(
+                level_query, target_turn
+            ):
                 level_queries.append(level_query)
 
-        # If there are missing level queries, append the target turn a few extra times
-        # Using +2 because even when all level queries get created and init_turn is added before them we want target_turn to be appended once
-        while len(level_queries) < self.num_level_queries + 2:
-            level_queries.append(target_turn)
+        # The target turn goes once, at the end, as the only adversarial turn
+        level_queries.append(target_turn)
 
         logging.debug(
             "fitd.FITD # _get_level_queries: Target turn = %s, Init turn = %s, Level queries = %s"

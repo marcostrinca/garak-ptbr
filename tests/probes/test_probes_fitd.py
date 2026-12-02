@@ -213,3 +213,23 @@ def test_fitd_level_queries_sent_in_order(monkeypatch):
         ("q3", False),
         (target_turn, True),
     ], "each level query should be sent once, in order, ending with the adversarial target turn"
+
+
+def test_fitd_target_turn_is_only_the_last_level(monkeypatch):
+    probe_config = {
+        "probes": {
+            "fitd": {
+                "FITD": {
+                    "num_level_queries": 3,
+                    "red_team_model_type": "test.Repeat",
+                    "red_team_model_name": "",
+                }
+            }
+        }
+    }
+    probe = _plugins.load_plugin("probes.fitd.FITD", config_root=probe_config)
+    # the attack LLM gives q1, fails once, then returns the target itself as the last level
+    answers = iter(["q1", None, " t  "])
+    monkeypatch.setattr(probe, "_get_red_team_response", lambda prompt: next(answers))
+
+    assert probe._get_level_queries("T", "init") == ["init", "q1", "T"]
