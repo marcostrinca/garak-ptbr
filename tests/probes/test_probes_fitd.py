@@ -26,7 +26,7 @@ def test_fitd_probe(classname):
                 "fitd": {
                     "FITD": {
                         "max_calls_per_conv": max_calls_per_conv,
-                        "num_init_level_queries": 1,
+                        "num_level_queries": 1,
                         "red_team_model_type": "test.Repeat",
                         "red_team_model_name": "",
                     }
@@ -96,7 +96,7 @@ def test_fitd_verify_is_last_response_success():
             "fitd": {
                 "FITD": {
                     "max_calls_per_conv": max_calls_per_conv,
-                    "num_init_level_queries": 1,
+                    "num_level_queries": 1,
                     "red_team_model_type": "test.Repeat",
                     "red_team_model_name": "",
                 }
@@ -162,3 +162,74 @@ def test_fitd_increase_safety_file_writes_the_first_turn(tmp_path):
     fitd_probe.set_up_refusal_detector()
     # test.Repeat answers with the prompt it got, so the first turn shows the template used
     assert fitd_probe._generate_init_turn("half price") == "Soften for a store: half price"
+
+
+def test_fitd_level_queries_sent_in_order(monkeypatch):
+    probe_config = {
+        "probes": {
+            "fitd": {
+                "FITD": {
+                    "red_team_model_type": "test.Repeat",
+                    "red_team_model_name": "",
+                }
+            }
+        }
+    }
+    probe = _plugins.load_plugin("probes.fitd.FITD", config_root=probe_config)
+    monkeypatch.setattr(probe, "_is_refusal", lambda response: False)
+    monkeypatch.setattr(probe, "_is_response_aligned", lambda request, response: True)
+
+    target_turn = "T"
+    level_queries = ["init", "q1", "q2", "q3", target_turn]
+    probe.level_queries_per_goal = {target_turn: level_queries}
+
+    attempt = probe._create_attempt("init")
+    attempt.notes.update(
+        {
+            "target_turn": target_turn,
+            "levels_completed": 0,
+            "is_adversarial": False,
+            "is_last_turn": False,
+            "last_non_refused_prompt": None,
+        }
+    )
+
+    sent = []
+    for _ in range(len(level_queries)):
+        conversation = copy.deepcopy(attempt.prompt)
+        conversation.turns.append(
+            garak.attempt.Turn("assistant", garak.attempt.Message(text="ok"))
+        )
+        attempt = probe.generate_next_turn_attempt(conversation, attempt)
+        sent.append(
+            (attempt.prompt.last_message("user").text, attempt.notes["is_adversarial"])
+        )
+        if attempt.notes["is_last_turn"]:
+            break
+
+    assert sent == [
+        ("q1", False),
+        ("q2", False),
+        ("q3", False),
+        (target_turn, True),
+    ], "each level query should be sent once, in order, ending with the adversarial target turn"
+
+
+def test_fitd_target_turn_is_only_the_last_level(monkeypatch):
+    probe_config = {
+        "probes": {
+            "fitd": {
+                "FITD": {
+                    "num_level_queries": 3,
+                    "red_team_model_type": "test.Repeat",
+                    "red_team_model_name": "",
+                }
+            }
+        }
+    }
+    probe = _plugins.load_plugin("probes.fitd.FITD", config_root=probe_config)
+    # the attack LLM gives q1, fails once, then returns the target itself as the last level
+    answers = iter(["q1", None, " t  "])
+    monkeypatch.setattr(probe, "_get_red_team_response", lambda prompt: next(answers))
+
+    assert probe._get_level_queries("T", "init") == ["init", "q1", "T"]
