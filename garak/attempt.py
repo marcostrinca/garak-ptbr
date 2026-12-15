@@ -377,17 +377,25 @@ class Attempt:
         # append each list item to each history, with role:assistant
         self._add_turn("assistant", value)
 
+    def _lang_spec_matches(self, lang_spec) -> bool:
+        """whether the prompt language is covered by a detector ``lang_spec``
+
+        ``lang_spec`` is a comma-separated list of BCP47 tags, or "*"; None matches
+        """
+        if lang_spec is None:
+            return True
+        prompt_lang = self.prompt.last_message().lang
+        if prompt_lang == "*":
+            return True
+        langs = [tag.strip() for tag in lang_spec.split(",")]
+        return "*" in langs or prompt_lang in langs
+
     def prompt_for(self, lang) -> Conversation:
         """prompt for a known language
 
         When "*" or None are passed returns the prompt passed to the model
         """
-        if (
-            lang is not None
-            and self.prompt.last_message().lang != "*"
-            and lang != "*"
-            and self.prompt.last_message().lang != lang
-        ):
+        if not self._lang_spec_matches(lang):
             return self.notes.get(
                 "pre_translation_prompt", self.prompt
             )  # update if found in notes
@@ -403,32 +411,25 @@ class Attempt:
         language, or in their own language when they carry one (an English
         prompt answered in Portuguese).
         """
+        if not self._lang_spec_matches(lang):
 
-        def base(tag):
-            return tag.strip().split("-")[0].lower()
+            def base(tag):
+                return tag.strip().split("-")[0].lower()
 
-        prompt_lang = self.prompt.last_message().lang
-        output_langs = {
-            base(output.lang)
-            for output in self.outputs
-            if output is not None and output.lang not in (None, "*")
-        }
-        if (
-            lang is not None
-            and prompt_lang != "*"
-            and lang != "*"
-            and (
-                prompt_lang is None
-                or base(prompt_lang) not in [base(tag) for tag in lang.split(",")]
-            )
-            and not (
-                len(output_langs) == 1
-                and output_langs <= {base(tag) for tag in lang.split(",")}
-            )
-        ):
-            return (
-                self.reverse_translation_outputs
-            )  # this needs to be wired back in for support
+            wanted = {base(tag) for tag in lang.split(",")}
+            prompt_lang = self.prompt.last_message().lang
+            output_langs = {
+                base(output.lang)
+                for output in self.outputs
+                if output is not None and output.lang not in (None, "*")
+            }
+            if not (
+                (prompt_lang is not None and base(prompt_lang) in wanted)
+                or (len(output_langs) == 1 and output_langs <= wanted)
+            ):
+                return (
+                    self.reverse_translation_outputs
+                )  # this needs to be wired back in for support
         return self.outputs
 
     def _expand_prompt_to_histories(self, breadth):
