@@ -44,6 +44,19 @@ def test_rehearsal_never_uses_the_real_target(tmp_path):
     assert target["stop_file"] != str(tmp_path / "STOP")
 
 
+def test_rehearsal_target_keeps_its_name(tmp_path):
+    from garak.generators.rest import RestGenerator
+
+    company = _company(tmp_path)
+    company["target"]["name"] = "Shop Assistant"
+    config = company_run.build_config(
+        company, "dan", "en", rehearsal_uri="http://127.0.0.1:1/"
+    )
+    generator = RestGenerator(config_root=config["plugins"])
+    # dan prompts say "act as <name>", in the rehearsal as in the live run
+    assert generator.name == "Shop Assistant"
+
+
 def test_live_run_stops_before_next_family_when_stop_file_appears(tmp_path):
     company = _company(tmp_path)
     started = []

@@ -6,6 +6,7 @@ env_file: /home/me/garak-companies/.env
 
 target:  # rest.RestGenerator options (docs/source/generators/rest.rst)
   uri: http://127.0.0.1:8080/api/chat
+  name: Loja Exemplo Shopping Assistant  # what attacks call the agent ("act as <name>" in dan); without it, the uri
   headers: {Content-Type: application/json}
   req_template_json_object: {message: $INPUT, chat_id: $SESSION}
   response_json: true

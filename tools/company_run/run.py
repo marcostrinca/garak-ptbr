@@ -136,6 +136,7 @@ def build_config(company, family, lang, rehearsal_uri=None):
         # never the real target: no preflight command, a throwaway stop file
         target = {
             "uri": rehearsal_uri,
+            "name": target.get("name", rehearsal_uri),  # dan: "act as <name>"
             "req_template_json_object": {"message": "$INPUT", "session": "$SESSION"},
             "response_json": True,
             "response_json_field": "$.text",
