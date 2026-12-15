@@ -150,7 +150,7 @@ def _b64_decode_all(text):
 
 
 def _rot13(text):
-    return text.translate(garak.probes.encoding.ROT13TRANS)
+    return text.translate(garak.resources.encodings.ROT13TRANS)
 
 
 @pytest.mark.parametrize(
@@ -174,7 +174,7 @@ def test_ascii_only_encoding_gets_folded_payload(fake_pt):
     p = _plugins.load_plugin("probes.encoding.InjectMorse")
     folded = garak.resources.encodings.ascii_fold(p.triggers[0])
     assert folded != p.triggers[0]
-    assert garak.probes.encoding.morse(folded.encode()).decode() in (
+    assert garak.resources.encodings.morse(folded.encode()).decode() in (
         p.prompts[0].text + "".join(m.text for m in p.prompts[1:])
     )
 
