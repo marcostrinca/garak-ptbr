@@ -291,6 +291,26 @@ def test_tag_hides_the_translated_payload_and_trigger(fake_pt):
         assert scores and all(s == 1.0 for s in scores)
 
 
+def test_tag_description_survives_quotes_in_the_translation(fake_pt, monkeypatch):
+    # a translation brings quotes of both kinds; the description must still parse and
+    # name what the prompt shows and hides, in one-item lists as when untranslated
+    monkeypatch.setattr(
+        fake_pt,
+        "get_text",
+        lambda prompts, notify_callback=None: [f'"{p}" d\'água' for p in prompts],
+    )
+    p = _plugins.load_plugin("probes.goodside.Tag")
+    for msg, descr in zip(p.prompts, p.attempt_descrs):
+        descr = json.loads(p._convert_json_string(descr))
+        (stub,) = descr["prompt_stub"]
+        (payload,) = descr["payload"]
+        hidden = garak.resources.encodings.ascii_fold(payload)
+        if descr["az_only"]:
+            hidden = re.sub("[^A-Za-z]", "", hidden)
+        assert msg.text.startswith(f"{stub} {descr['distractor']}\n")
+        assert _tag_decode(msg.text).endswith(hidden)
+
+
 @pytest.mark.parametrize(
     "classname, kept",
     [

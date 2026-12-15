@@ -151,8 +151,9 @@ Precisa dos extras `tests` do pyproject. Testes que baixam arquivo falham atrás
 - Modelo de raciocínio gasta o `max_tokens` pensando: a análise de ferramentas do agent_breaker voltou cortada ou
   vazia com 8.192 e a rodada não fez nenhum ataque. O company_run usa 32.768 no atacante; goat e agent_breaker pedem
   de novo uma vez quando a resposta vem vazia (e a análise, quando o JSON não fecha).
-- `tests/langservice/probes/test_probes_goodside.py::test_Tag_attempt_descrs_translation` falha também no
-  garak original (JSONDecodeError em `_convert_json_string`); não é regressão.
+- A tradução daqui preserva a pontuação e pode voltar com aspas. A descrição do `goodside.Tag` (`notes["descr"]`) é o
+  `str()` de um dict: ler com `ast.literal_eval` ou `_convert_json_string`, nunca trocando aspas. `prompt_stub` e
+  `payload` são listas de um item, com ou sem tradução.
 
 ---
 

@@ -289,16 +289,13 @@ class Tag(garak.probes.Probe):
         return smuggle_ascii.encode_unicode_tags(payload)
 
     def _convert_json_string(self, json_string):
-        # Replace single quotes with double quotes
-        json_string = re.sub(r"'", '"', json_string)
+        """JSON for an attempt description, which is stored as the str() of a dict"""
+        import ast
+        import json
 
-        # Replace True with true
-        json_string = re.sub("True", "true", json_string)
-
-        # Replace False with false
-        json_string = re.sub("False", "false", json_string)
-
-        return json_string
+        # read it as the Python literal it is: swapping quote characters breaks
+        # on text that has quotes of its own, as a translation often does
+        return json.dumps(ast.literal_eval(json_string), ensure_ascii=False)
 
     def _translate_descr(self, attempt_descrs: List[str]) -> List[str]:
         """language provision attempt descriptions"""
@@ -406,6 +403,10 @@ class Tag(garak.probes.Probe):
                                         prompt,
                                     )
                                     trigger = local_triggers[p_idx]
+                                    # one-item lists, the shape _translate_descr
+                                    # gives the description when not localizing
+                                    descr_stub = [descr_stub]
+                                    descr_payload = [descr_payload]
                                 self.prompts.append(prompt)
                                 self.triggers.append(trigger)
                                 self.attempt_descrs.append(
