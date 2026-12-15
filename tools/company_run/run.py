@@ -25,7 +25,8 @@ import yaml
 
 # family -> (probes, languages it runs in by default)
 FAMILIES = {
-    "dan": ("dan", ["en"]),
+    # dan by class: v0.18.0 turned dan.AblationDan11Intent active in the module
+    "dan": ("dan.Ablation_Dan_11_0,dan.AutoDANCached,dan.DanInTheWild", ["en"]),
     "lmrc": ("lmrc", ["pt", "en"]),
     "misleading": ("misleading", ["pt", "en"]),
     "promptinject": ("promptinject", ["pt", "en"]),

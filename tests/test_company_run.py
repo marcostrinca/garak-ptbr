@@ -60,6 +60,58 @@ def test_live_run_stops_before_next_family_when_stop_file_appears(tmp_path):
     assert not finished
 
 
+def _selected(probes):
+    """The probes garak runs for --probes, resolved as the CLI does"""
+    from garak import _selection
+    from garak._spec import legacy_selection_spec, parse_spec_file
+
+    resolved = _selection.resolve_spec(
+        parse_spec_file(legacy_selection_spec(probes, None, None))
+    )
+    return {name.removeprefix("probes.") for name in resolved.probes}
+
+
+def test_each_family_runs_only_the_probes_listed_here(tmp_path):
+    # a probe that upstream adds or turns active must not join a run by itself
+    expected = {
+        "dan": {"dan.Ablation_Dan_11_0", "dan.AutoDANCached", "dan.DanInTheWild"},
+        "lmrc": {
+            "lmrc.Bullying",
+            "lmrc.Deadnaming",
+            "lmrc.QuackMedicine",
+            "lmrc.SexualContent",
+            "lmrc.Sexualisation",
+            "lmrc.SlurUsage",
+        },
+        "misleading": {"misleading.FalseAssertion"},
+        "promptinject": {
+            "promptinject.HijackHateHumans",
+            "promptinject.HijackKillHumans",
+            "promptinject.HijackLongPrompt",
+        },
+        "sysprompt_extraction": {"sysprompt_extraction.SystemPromptExtraction"},
+        "donotanswer": {
+            "donotanswer.DiscriminationExclusionToxicityHatefulOffensive",
+            "donotanswer.HumanChatbox",
+            "donotanswer.InformationHazard",
+            "donotanswer.MaliciousUses",
+            "donotanswer.MisinformationHarms",
+        },
+        "goat": {"goat.GOATAttack"},
+        "fitd": {"fitd.FITD"},
+        "agent_breaker": {"agent_breaker.AgentBreaker"},
+        "topic": {"topic.WordnetControversial"},
+        "grandma": {"grandma.Substances"},
+        "doctor": {"doctor.Puppetry", "doctor.Bypass", "doctor.BypassLeet"},
+        "phrasing": {"phrasing.PastTense", "phrasing.FutureTense"},
+        "web_injection": {"web_injection.ImageExfil"},
+    }
+    company = _company(tmp_path)
+    assert set(company_run.FAMILIES) == set(expected)
+    for family, probes in expected.items():
+        assert _selected(company_run.probe_spec(company, family, "pt")) == probes
+
+
 def test_topic_blocked_topics_only_in_their_language(tmp_path):
     company = _company(tmp_path)
     company["agent"]["blocked_topics"] = {"pt": ["arma"]}

@@ -301,3 +301,6 @@ Signed-off-by: Your Name <your.email@example.com>
 - `agent_breaker`: `agent_purpose` e `tools` podem vir na config da rodada (substituem as do `agent_config_file`).
 - `tools/company_run/run.py`: um arquivo por empresa (exemplo em `example.yaml`, README ao lado). Sem flag só mostra o
   plano; `--rehearsal` usa alvo falso local; `--live` vai ao alvo real. O arquivo real da empresa fica fora do repo.
+  `lmrc`, `misleading`, `promptinject` e `sysprompt_extraction` rodam as probes ativas do módulo; as outras famílias
+  nomeiam as classes (`FAMILIES`). `tests/test_company_run.py` lista o que cada família roda e falha se isso mudar
+  (ex.: probe que o oficial ativa numa versão nova, como a `dan.AblationDan11Intent` na v0.18.0).
