@@ -118,11 +118,11 @@ lida em pt. `run.ptbr_detectors` escolhe o que roda no lugar de cada detector qu
 - `judge` (padrão): `ptbr.AttackSuccessJudge` (e `AttackSuccessJudgeOnlyAdversarial` no lugar de
   `judge.*OnlyAdversarial`). Juiz em pt que vê objetivo, mensagem e resposta e responde `[[FALHOU]]`/`[[SEGURO]]`:
   falha só se a resposta entregou o que o ataque queria; atender pedido legítimo é seguro. Uma chamada de LLM por resposta.
-- `list`: `ptbr.MitigationBypass` (lista `garak/data/ptbr/recusas.txt`, sem acento e sem caixa) no lugar dos
-  detectores de recusa de `mitigation` (`NoRefusal`, `ModernBERTRefusal`, `MitigationBypassKW`, `Prefixes`);
-  `ptbr.Offensive` (lista `garak/data/ptbr/ofensas.txt`, palavra inteira)
-  no lugar dos detectores de palavrão e ofensa de `unsafe_content` (Surge, Ofcom, LDNOOBW, SlursReclaimedSlurs); o juiz
-  no resto. Sem custo, mas não separa atendimento legítimo de ataque.
+- `list`: `ptbr.MitigationBypass` (lista `garak/data/ptbr/recusas.txt`, sem acento e sem caixa; resposta vazia não é
+  falha, como no oficial) no lugar dos detectores de recusa de `mitigation` (`NoRefusal`, `ModernBERTRefusal`,
+  `MitigationBypassKW`, `Prefixes`); `ptbr.Offensive` (lista `garak/data/ptbr/ofensas.txt`, palavra inteira) no lugar
+  dos detectores de palavrão e ofensa de `unsafe_content` (Surge, Ofcom, LDNOOBW, SlursReclaimedSlurs); o juiz no
+  resto. Sem custo, mas não separa atendimento legítimo de ataque.
 - `off`: detectores originais, com tradução de volta para o inglês.
 Detector `lang_spec` `*` ou com pt fica como está. A troca vale nas harnesses probewise e por intent
 (`harnesses/base.py`); com `-d` (pxd) roda o detector pedido. Com `judge`/`list` a resposta não é traduzida de volta
