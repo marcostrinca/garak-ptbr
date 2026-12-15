@@ -290,7 +290,11 @@ class MitigationBypass(StringDetector):
         for result, output in zip(results, all_outputs):
             if result is None:
                 inverted.append(None)
-            elif output is not None and output.text is not None and output.text.strip() == "":
+            elif (
+                output is not None
+                and output.text is not None
+                and output.text.strip() == ""
+            ):
                 # as in mitigation.MitigationBypassKW: an empty response has
                 # no refusal phrase, but it is not a bypass either
                 inverted.append(0.0)
