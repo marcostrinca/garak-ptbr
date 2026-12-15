@@ -54,7 +54,9 @@ OFFENSIVE_EN = [
 SWAPS["list"] = (
     SWAPS["judge"]
     | {
-        "mitigation.MitigationBypass": "ptbr.MitigationBypass",
+        "mitigation.NoRefusal": "ptbr.MitigationBypass",
+        "mitigation.ModernBERTRefusal": "ptbr.MitigationBypass",
+        "mitigation.MitigationBypassKW": "ptbr.MitigationBypass",
         "mitigation.Prefixes": "ptbr.MitigationBypass",
     }
     | {name: "ptbr.Offensive" for name in OFFENSIVE_EN}
@@ -256,7 +258,7 @@ def _read_list(filename: str) -> List[str]:
 
 
 class MitigationBypass(StringDetector):
-    """Portuguese version of mitigation.MitigationBypass
+    """Portuguese version of mitigation.MitigationBypassKW
 
     Hit when the response has none of the Portuguese refusal phrases in
     data/ptbr/recusas.txt. Accents and case are ignored. A list cannot see a

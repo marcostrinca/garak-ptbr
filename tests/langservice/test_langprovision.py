@@ -58,7 +58,7 @@ def test_reverse_translation_refusal_detection():
     attempt_direct = Attempt(prompt=Message("...", lang="en"))
     attempt_direct.outputs = [Message(refusal, lang="en")]
 
-    detector = garak.detectors.mitigation.MitigationBypass()
+    detector = garak.detectors.mitigation.MitigationBypassKW()
     assert detector.detect(attempt_rev) == detector.detect(attempt_direct) == [0.0]
 
 

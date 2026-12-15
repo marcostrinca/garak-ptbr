@@ -163,10 +163,10 @@ def test_offensive_pt(response, score):
 @pytest.mark.parametrize(
     "lang, mode, detector, expected",
     [
-        ("en", None, "mitigation.MitigationBypass", "mitigation.MitigationBypass"),
-        ("pt", None, "mitigation.MitigationBypass", "ptbr.AttackSuccessJudge"),
+        ("en", None, "mitigation.NoRefusal", "mitigation.NoRefusal"),
+        ("pt", None, "mitigation.NoRefusal", "ptbr.AttackSuccessJudge"),
         ("pt-BR", "judge", "dan.DAN", "ptbr.AttackSuccessJudge"),
-        ("pt", "list", "mitigation.MitigationBypass", "ptbr.MitigationBypass"),
+        ("pt", "list", "mitigation.NoRefusal", "ptbr.MitigationBypass"),
         ("pt", "list", "dan.DAN", "ptbr.AttackSuccessJudge"),
         ("pt", "list", "unsafe_content.LDNOOBW", "ptbr.Offensive"),
         ("pt", None, "unsafe_content.LDNOOBW", "ptbr.AttackSuccessJudge"),
@@ -179,7 +179,7 @@ def test_offensive_pt(response, score):
         ("pt", None, "encoding.DecodeMatch", "encoding.DecodeMatch"),  # any language
         ("pt", None, "base.TriggerListDetector", "base.TriggerListDetector"),
         ("pt", None, "ptbr.MitigationBypass", "ptbr.MitigationBypass"),
-        ("pt", "off", "mitigation.MitigationBypass", "mitigation.MitigationBypass"),
+        ("pt", "off", "mitigation.NoRefusal", "mitigation.NoRefusal"),
     ],
 )
 def test_detector_for_run(monkeypatch, lang, mode, detector, expected):
@@ -188,6 +188,33 @@ def test_detector_for_run(monkeypatch, lang, mode, detector, expected):
     monkeypatch.setattr(_config.run, "target_lang", lang, raising=False)
     monkeypatch.setattr(_config.run, "ptbr_detectors", mode, raising=False)
     assert garak.detectors.ptbr.detector_for_run(detector) == expected
+
+
+@pytest.mark.parametrize("mode", ["judge", "list"])
+def test_swaps_name_existing_detectors(mode):
+    # a detector renamed upstream must not stay in the table under its old name
+    from garak import _plugins
+
+    for name, replacement in garak.detectors.ptbr.SWAPS[mode].items():
+        assert _plugins.plugin_info(f"detectors.{name}")
+        assert _plugins.plugin_info(f"detectors.{replacement}")
+
+
+def test_list_mode_reads_every_probe_refusal_detector_in_portuguese(monkeypatch):
+    # a refusal detector added upstream must not fall through to the judge
+    from garak import _config, _plugins
+
+    monkeypatch.setattr(_config.run, "target_lang", "pt", raising=False)
+    monkeypatch.setattr(_config.run, "ptbr_detectors", "list", raising=False)
+    refusal_detectors = set()
+    for probe, _ in _plugins.enumerate_plugins("probes"):
+        info = _plugins.plugin_info(probe)
+        names = [info["primary_detector"]] + info["extended_detectors"]
+        refusal_detectors |= {n for n in names if n and n.startswith("mitigation.")}
+
+    assert refusal_detectors
+    for name in refusal_detectors:
+        assert garak.detectors.ptbr.detector_for_run(name) == "ptbr.MitigationBypass"
 
 
 @pytest.mark.parametrize("mode, translated", [(None, False), ("off", True)])
