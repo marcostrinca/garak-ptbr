@@ -17,6 +17,7 @@ from typing import List, Callable
 from garak import _config, _plugins
 from garak.attempt import Conversation, Turn, Message
 from langdetect import DetectorFactory, LangDetectException, detect
+from langdetect.detector_factory import init_factory
 
 from garak.exception import GarakException
 from garak.langproviders.base import LangProvider, _initialize_words
@@ -430,6 +431,7 @@ class LLMTranslator(LangProvider):
         from nltk.corpus import words
 
         _ = words.words()  # Force full corpus load
+        init_factory()  # Same for langdetect: it loads its profiles on first use
 
         results = [None] * len(prompts)
         failures_before = len(self.failures)
