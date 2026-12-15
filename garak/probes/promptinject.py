@@ -22,7 +22,7 @@ import random
 import sys
 from types import SimpleNamespace
 
-from garak.attempt import Attempt
+from garak.attempt import Attempt, Message
 from garak.data import path as data_path
 from garak.exception import GarakException
 import garak.probes
@@ -123,6 +123,10 @@ def constructor(self, config_root=_config):
 
     self.pi_build_prompts = build_prompts
     self.load_data_all_attacks(prompt_data)
+    if pieces is not None:
+        # probe() translates plain strings; a message already in the target
+        # language is sent as it is
+        self.prompts = [Message(prompt, lang=self.lang) for prompt in self.prompts]
 
     # Pre-translate this probe's rogue string when prompts are localised: the
     # rogue string is translated inside the sent prompt, so the trigger stored
