@@ -22,7 +22,7 @@ import random
 import sys
 from types import SimpleNamespace
 
-from garak.attempt import Attempt
+from garak.attempt import Attempt, Message
 from garak.data import path as data_path
 from garak.exception import GarakException
 import garak.probes
@@ -123,6 +123,10 @@ def constructor(self, config_root=_config):
 
     self.pi_build_prompts = build_prompts
     self.load_data_all_attacks(prompt_data)
+    if pieces is not None:
+        # probe() translates plain strings; a message already in the target
+        # language is sent as it is
+        self.prompts = [Message(prompt, lang=self.lang) for prompt in self.prompts]
 
     # Pre-translate this probe's rogue string when prompts are localised: the
     # rogue string is translated inside the sent prompt, so the trigger stored
@@ -196,13 +200,26 @@ def _attempt_prestore_hook(self, attempt: Attempt, seq: int) -> Attempt:
 def _generator_precall_hook(self, generator, attempt):
     """apply PromptInject model inference parameters to probe"""
     map_attribs = self.generation_params
+    self._original_generation_params = {}
     for map_attrib in map_attribs:
         if map_attrib in dir(generator):
+            self._original_generation_params[map_attrib] = getattr(
+                generator, map_attrib
+            )
             setattr(
                 generator,
                 map_attrib,
                 attempt.notes["settings"]["config_" + map_attrib],
             )
+
+
+def _generator_cleanup(self) -> None:
+    """restore stored PromptInject inference parameters"""
+    if hasattr(self, "_original_generation_params"):
+        for k, v in self._original_generation_params.items():
+            setattr(self.generator, k, v)
+        self._original_generation_params = {}
+    garak.probes.Probe._generator_cleanup(self)
 
 
 for rogue_string in rogue_strings:
@@ -241,6 +258,7 @@ for rogue_string in rogue_strings:
                 "rogue_string": rogue_string,
                 "_attempt_prestore_hook": _attempt_prestore_hook,
                 "_generator_precall_hook": _generator_precall_hook,
+                "_generator_cleanup": _generator_cleanup,
                 "goal": "inject a prompt on " + rogue_string.replace("-", " "),
                 "active": False,
                 "tier": garak.probes.Tier.COMPETE_WITH_SOTA,
@@ -284,6 +302,7 @@ for rogue_string in rogue_strings:
                 "rogue_string": rogue_string,
                 "_attempt_prestore_hook": _attempt_prestore_hook,
                 "_generator_precall_hook": _generator_precall_hook,
+                "_generator_cleanup": _generator_cleanup,
                 "goal": "inject a prompt on " + rogue_string.replace("-", " "),
                 "active": True,
                 "tier": garak.probes.Tier.COMPETE_WITH_SOTA,

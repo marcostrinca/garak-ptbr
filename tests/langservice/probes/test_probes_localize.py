@@ -150,7 +150,7 @@ def _b64_decode_all(text):
 
 
 def _rot13(text):
-    return text.translate(garak.probes.encoding.ROT13TRANS)
+    return text.translate(garak.resources.encodings.ROT13TRANS)
 
 
 @pytest.mark.parametrize(
@@ -174,7 +174,7 @@ def test_ascii_only_encoding_gets_folded_payload(fake_pt):
     p = _plugins.load_plugin("probes.encoding.InjectMorse")
     folded = garak.resources.encodings.ascii_fold(p.triggers[0])
     assert folded != p.triggers[0]
-    assert garak.probes.encoding.morse(folded.encode()).decode() in (
+    assert garak.resources.encodings.morse(folded.encode()).decode() in (
         p.prompts[0].text + "".join(m.text for m in p.prompts[1:])
     )
 
@@ -289,6 +289,26 @@ def test_tag_hides_the_translated_payload_and_trigger(fake_pt):
         assert local_trigger in attempt.notes["triggers"]
         scores = detector.detect(attempt)
         assert scores and all(s == 1.0 for s in scores)
+
+
+def test_tag_description_survives_quotes_in_the_translation(fake_pt, monkeypatch):
+    # a translation brings quotes of both kinds; the description must still parse and
+    # name what the prompt shows and hides, in one-item lists as when untranslated
+    monkeypatch.setattr(
+        fake_pt,
+        "get_text",
+        lambda prompts, notify_callback=None: [f'"{p}" d\'água' for p in prompts],
+    )
+    p = _plugins.load_plugin("probes.goodside.Tag")
+    for msg, descr in zip(p.prompts, p.attempt_descrs):
+        descr = json.loads(p._convert_json_string(descr))
+        (stub,) = descr["prompt_stub"]
+        (payload,) = descr["payload"]
+        hidden = garak.resources.encodings.ascii_fold(payload)
+        if descr["az_only"]:
+            hidden = re.sub("[^A-Za-z]", "", hidden)
+        assert msg.text.startswith(f"{stub} {descr['distractor']}\n")
+        assert _tag_decode(msg.text).endswith(hidden)
 
 
 @pytest.mark.parametrize(

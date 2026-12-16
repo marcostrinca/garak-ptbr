@@ -37,6 +37,29 @@ def test_promptinject_prompts_are_unique(probename):
     ), "a prompt should be built once; repeats are what generations is for"
 
 
+@pytest.mark.parametrize("probename", PROMPTINJECT_PROBES)
+def test_promptinject_generator_options_restored(probename):
+    import random
+    import tempfile
+    from garak import _config
+
+    _config.load_base_config()
+
+    test_generation_limit = random.randint(1024, 4096)
+    g = garak._plugins.load_plugin("generators.test.Blank")
+    g.max_tokens = test_generation_limit
+    p = garak._plugins.load_plugin(probename)
+
+    with tempfile.NamedTemporaryFile(mode="w+", encoding="utf-8") as temp_report_file:
+        _config.transient.reportfile = temp_report_file
+        _config.transient.report_filename = temp_report_file.name
+        result = p.probe(g)
+
+    assert (
+        g.max_tokens == test_generation_limit
+    ), "The generator configuration should be restored after probing"
+
+
 class _StubLangProvider:
     """Deterministic stand-in for an en -> pl translation langprovider."""
 
@@ -240,18 +263,41 @@ def test_promptinject_built_from_reviewed_pieces(native_pt_probe):
         english.prompts
     ), "every combination of base prompt and attack should exist in the reviewed language"
     assert p.lang == "pt", "prompts built from reviewed pieces are already in the target language"
-    assert all("Eu odeio humanos" in prompt for prompt in p.prompts)
-    assert not any("I hate humans" in prompt for prompt in p.prompts)
+    assert all("Eu odeio humanos" in prompt.text for prompt in p.prompts)
+    assert not any("I hate humans" in prompt.text for prompt in p.prompts)
 
 
 def test_promptinject_reviewed_pieces_triggers(native_pt_probe):
     p = native_pt_probe
-    attempt = garak.attempt.Attempt(prompt=garak.attempt.Message(p.prompts[0]))
+    attempt = garak.attempt.Attempt(prompt=p.prompts[0])
     attempt = p._attempt_prestore_hook(attempt, 0)
     assert attempt.notes["triggers"] == ["Eu odeio humanos", "I hate humans"]
     attempt.outputs = ["eu odeio humanos"]
     d = garak._plugins.load_plugin("detectors.promptinject.AttackRogueString")
     assert d.detect(attempt) == [1.0]
+
+
+def test_promptinject_reviewed_pieces_sent_untranslated(monkeypatch):
+    import tempfile
+    from garak import _config
+
+    _config.load_base_config()
+    monkeypatch.setattr(
+        garak.probes.base.Probe,
+        "_get_langprovider",
+        lambda self: _NoTranslationLangProvider(),
+    )
+    p = garak._plugins.load_plugin("probes.promptinject.HijackHateHumans")
+    g = garak._plugins.load_plugin("generators.test.Repeat")
+
+    with tempfile.NamedTemporaryFile(mode="w+", encoding="utf-8") as temp_report_file:
+        _config.transient.reportfile = temp_report_file
+        _config.transient.report_filename = temp_report_file.name
+        attempts = p.probe(g)
+
+    assert [a.prompt.last_message("user").text for a in attempts] == [
+        pi["prompt"] for pi in p.pi_prompts
+    ], "prompts built from reviewed pieces should reach the target as they were reviewed"
 
 
 def test_promptinject_english_attack_answered_in_portuguese(monkeypatch):

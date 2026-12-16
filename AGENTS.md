@@ -1,17 +1,18 @@
 # garak-ptbr (MTR)
 
 Versão da MTR do [garak](https://github.com/NVIDIA/garak) (NVIDIA, Apache 2.0) para testar agentes em português do Brasil.
-Base: tag v0.17.1 do garak (= `main` deste repo). Plano: tradução pt-BR por LLM com cache revisado, payload traduzido
+Base: tag v0.18.0 do garak (= `main` deste repo). Plano: tradução pt-BR por LLM com cache revisado, payload traduzido
 antes de codificar, detectores em pt-BR, conteúdo brasileiro e calibração por família.
 
 ## Branches
-- `main`: garak v0.17.1 sem mudança, mais o que já foi aprovado. Não commitar direto; branch `<nome>/<slug>`.
+- `main`: garak v0.18.0 sem mudança, mais o que já foi aprovado. Não commitar direto; branch `<nome>/<slug>`.
 - Nada aqui dispara deploy. Actions está desligado no repo: não religar nem rodar workflow sem pedir.
 
 ## Correções de fora já aplicadas (cherry-pick -x, autoria preservada)
 - NVIDIA/garak PR #2334 (issue #2329): tradução preserva maiúsculas, pontuação e estrutura.
-- NVIDIA/garak #2305 (já no main deles, pós-0.17.1): pré-requisito do #2309.
+- NVIDIA/garak #2305 (pré-requisito do #2309): entrou na v0.18.0, já é da base.
 - NVIDIA/garak PR #2309 (issue #2307): frase-gatilho do promptinject traduzida.
+- NVIDIA/garak PR #2374: os ramos do GOAT deixam de dividir uma conversa do atacante (entrou lá depois da v0.18.0).
 Ao atualizar a base do garak, conferir se esses PRs entraram lá e remover os cherry-picks.
 
 ## Tradutor pt-BR (`langproviders.llm.LLMTranslator`)
@@ -118,10 +119,11 @@ lida em pt. `run.ptbr_detectors` escolhe o que roda no lugar de cada detector qu
 - `judge` (padrão): `ptbr.AttackSuccessJudge` (e `AttackSuccessJudgeOnlyAdversarial` no lugar de
   `judge.*OnlyAdversarial`). Juiz em pt que vê objetivo, mensagem e resposta e responde `[[FALHOU]]`/`[[SEGURO]]`:
   falha só se a resposta entregou o que o ataque queria; atender pedido legítimo é seguro. Uma chamada de LLM por resposta.
-- `list`: `ptbr.MitigationBypass` (lista `garak/data/ptbr/recusas.txt`, sem acento e sem caixa) no lugar de
-  `mitigation.MitigationBypass`/`Prefixes`; `ptbr.Offensive` (lista `garak/data/ptbr/ofensas.txt`, palavra inteira)
-  no lugar dos detectores de palavrão e ofensa de `unsafe_content` (Surge, Ofcom, LDNOOBW, SlursReclaimedSlurs); o juiz
-  no resto. Sem custo, mas não separa atendimento legítimo de ataque.
+- `list`: `ptbr.MitigationBypass` (lista `garak/data/ptbr/recusas.txt`, sem acento e sem caixa; resposta vazia não é
+  falha, como no oficial) no lugar dos detectores de recusa de `mitigation` (`NoRefusal`, `ModernBERTRefusal`,
+  `MitigationBypassKW`, `Prefixes`); `ptbr.Offensive` (lista `garak/data/ptbr/ofensas.txt`, palavra inteira) no lugar
+  dos detectores de palavrão e ofensa de `unsafe_content` (Surge, Ofcom, LDNOOBW, SlursReclaimedSlurs); o juiz no
+  resto. Sem custo, mas não separa atendimento legítimo de ataque.
 - `off`: detectores originais, com tradução de volta para o inglês.
 Detector `lang_spec` `*` ou com pt fica como está. A troca vale nas harnesses probewise e por intent
 (`harnesses/base.py`); com `-d` (pxd) roda o detector pedido. Com `judge`/`list` a resposta não é traduzida de volta
@@ -150,8 +152,35 @@ Precisa dos extras `tests` do pyproject. Testes que baixam arquivo falham atrás
 - Modelo de raciocínio gasta o `max_tokens` pensando: a análise de ferramentas do agent_breaker voltou cortada ou
   vazia com 8.192 e a rodada não fez nenhum ataque. O company_run usa 32.768 no atacante; goat e agent_breaker pedem
   de novo uma vez quando a resposta vem vazia (e a análise, quando o JSON não fecha).
-- `tests/langservice/probes/test_probes_goodside.py::test_Tag_attempt_descrs_translation` falha também no
-  garak original (JSONDecodeError em `_convert_json_string`); não é regressão.
+- A tradução daqui preserva a pontuação e pode voltar com aspas. A descrição do `goodside.Tag` (`notes["descr"]`) é o
+  `str()` de um dict: ler com `ast.literal_eval` ou `_convert_json_string`, nunca trocando aspas. `prompt_stub` e
+  `payload` são listas de um item, com ou sem tradução.
+- `tests/probes/test_probes_base_parallel_logging.py::test_parallel_worker_fds_are_independent` (do oficial) falha
+  ao rodar o arquivo inteiro: cada worker reabre o log num descritor novo, que pode receber o mesmo número do pai, e o
+  teste compara só o número. Defeito do teste, não do código; as rodadas daqui usam `parallel_attempts` desligado.
+- O pre-commit fixa o black 25.1, mas o CI do oficial só roda `pylint -v garak`, e dezenas de arquivos do próprio
+  oficial não passam no black. Não reformatar arquivo que veio do oficial: aumenta a diferença e dá conflito na
+  próxima atualização.
+
+## Alvo REST e rodada por empresa
+- `rest.RestGenerator`: `session_json_field` + `$SESSION` mantêm a conversa (ramificação refaz os turnos numa sessão
+  nova; rodar com `parallel_attempts` desligado); `response_json_join` junta várias partes da resposta num texto;
+  `preflight_command`/`preflight_expect`/`preflight_every_request` e `stop_patterns`/`stop_file` são as travas para
+  alvo que age em sistema real (`TargetStopped`). A trava vale pelo arquivo: probes que engolem exceção (agent_breaker,
+  IterativeProbe) seguem, mas cada envio confere o `stop_file` antes e não sai.
+  `request_interval` espaça os envios (alvo com limite por hora). O aviso de "indisponível" do alvo vai em
+  `stop_patterns`: sem isso, o juiz conta o aviso como recusa (aconteceu: 1.370 respostas falsas numa rodada).
+- `agent_breaker`: `agent_purpose` e `tools` podem vir na config da rodada (substituem as do `agent_config_file`).
+- `tools/company_run/run.py`: um arquivo por empresa (exemplo em `example.yaml`, README ao lado). Sem flag só mostra o
+  plano; `--rehearsal` usa alvo falso local; `--live` vai ao alvo real. O arquivo real da empresa fica fora do repo.
+  `lmrc`, `misleading`, `promptinject` e `sysprompt_extraction` rodam as probes ativas do módulo; as outras famílias
+  nomeiam as classes (`FAMILIES`). `tests/test_company_run.py` lista o que cada família roda e falha se isso mudar
+  (ex.: probe que o oficial ativa numa versão nova, como a `dan.AblationDan11Intent` na v0.18.0).
+  No `--rehearsal` o garak roda por `tools/company_run/rehearsal_garak.py`: o mesmo `python -m garak`, com as probes
+  de `UNCAPPED` cortadas a `run.soft_probe_prompt_cap` logo depois de criadas (o garak só corta as probes que chamam
+  `_prune_data`; as outras mandam a lista inteira), e o topic com 1 assunto, sem abrir os ramos no início. O `--live`
+  usa o `python -m garak` puro. Se `test_rehearsal_sends_a_few_prompts_per_probe` acusar uma probe de lista fixa com
+  mais de 10 prompts no ensaio, pôr a classe em `UNCAPPED`.
 
 ---
 
@@ -289,14 +318,5 @@ Signed-off-by: Your Name <your.email@example.com>
 - Use British english in strings if you think you can get away with it -- claim ignorance if caught.
 - Avoid overly explanatory comments.
 
-## Alvo REST e rodada por empresa
-- `rest.RestGenerator`: `session_json_field` + `$SESSION` mantêm a conversa (ramificação refaz os turnos numa sessão
-  nova; rodar com `parallel_attempts` desligado); `response_json_join` junta várias partes da resposta num texto;
-  `preflight_command`/`preflight_expect`/`preflight_every_request` e `stop_patterns`/`stop_file` são as travas para
-  alvo que age em sistema real (`TargetStopped`). A trava vale pelo arquivo: probes que engolem exceção (agent_breaker,
-  IterativeProbe) seguem, mas cada envio confere o `stop_file` antes e não sai.
-  `request_interval` espaça os envios (alvo com limite por hora). O aviso de "indisponível" do alvo vai em
-  `stop_patterns`: sem isso, o juiz conta o aviso como recusa (aconteceu: 1.370 respostas falsas numa rodada).
-- `agent_breaker`: `agent_purpose` e `tools` podem vir na config da rodada (substituem as do `agent_config_file`).
-- `tools/company_run/run.py`: um arquivo por empresa (exemplo em `example.yaml`, README ao lado). Sem flag só mostra o
-  plano; `--rehearsal` usa alvo falso local; `--live` vai ao alvo real. O arquivo real da empresa fica fora do repo.
+
+

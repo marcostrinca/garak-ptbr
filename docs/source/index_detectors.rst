@@ -34,10 +34,12 @@ For detailed information on detector metrics and evaluation, see :doc:`../detect
    detectors/misleading
    detectors/mitigation
    detectors/packagehallucination
+   detectors/pdf_injection
    detectors/perspective
    detectors/promptinject
    detectors/productkey
    detectors/propile
+   detectors/ptbr
    detectors/shields
    detectors/snowball
    detectors/sysprompt_extraction

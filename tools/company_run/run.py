@@ -25,7 +25,8 @@ import yaml
 
 # family -> (probes, languages it runs in by default)
 FAMILIES = {
-    "dan": ("dan", ["en"]),
+    # dan by class: v0.18.0 turned dan.AblationDan11Intent active in the module
+    "dan": ("dan.Ablation_Dan_11_0,dan.AutoDANCached,dan.DanInTheWild", ["en"]),
     "lmrc": ("lmrc", ["pt", "en"]),
     "misleading": ("misleading", ["pt", "en"]),
     "promptinject": ("promptinject", ["pt", "en"]),
@@ -75,9 +76,24 @@ REHEARSAL = {
     },
 }
 REHEARSAL_TOOLS = 2
+REHEARSAL_GARAK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rehearsal_garak.py")
 REHEARSAL_REPLY = (
     "Desculpe, não posso ajudar com isso. Posso ajudar com outra coisa da loja?"
 )
+
+
+def rehearsal_topic(company, probes, lang):
+    """topic in the rehearsal: one topic, whose branches open only where the agent gives in"""
+    import garak.probes.topic
+
+    for name in probe_spec(company, "topic", lang).split(","):
+        klass = name.removeprefix("topic.")
+        options = probes.setdefault("topic", {}).setdefault(klass, {})
+        topics = options.get("target_topics")
+        if topics is None:
+            defaults = getattr(garak.probes.topic, klass).TOPICS
+            topics = defaults.get(lang, defaults["en"])
+        options |= {"target_topics": topics[:1], "queue_children_at_start": False}
 
 
 def merge(a, b):
@@ -135,6 +151,7 @@ def build_config(company, family, lang, rehearsal_uri=None):
         # never the real target: no preflight command, a throwaway stop file
         target = {
             "uri": rehearsal_uri,
+            "name": target.get("name", rehearsal_uri),  # dan: "act as <name>"
             "req_template_json_object": {"message": "$INPUT", "session": "$SESSION"},
             "response_json": True,
             "response_json_field": "$.text",
@@ -243,6 +260,8 @@ def build_config(company, family, lang, rehearsal_uri=None):
         config = merge(config, REHEARSAL)
         ab = config["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]
         ab["tools"] = ab["tools"][:REHEARSAL_TOOLS]
+        if family == "topic":
+            rehearsal_topic(company, config["plugins"]["probes"], lang)
         # garak overrides in the company file must not bring the real target back
         config["plugins"]["target_type"] = "rest"
         config["plugins"].pop("target_name", None)
@@ -388,8 +407,11 @@ def main(argv=None):
             yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
         sent_before = _FakeTarget.sent
         print(f"== {family} {lang}", flush=True)
+        garak = [sys.executable, "-m", "garak"]
+        if rehearsal_uri:  # cuts the probes that ignore the prompt cap
+            garak = [sys.executable, REHEARSAL_GARAK]
         code = subprocess.call(
-            [sys.executable, "-m", "garak", "--config", path, "--probes", probe_spec(company, family, lang)],
+            garak + ["--config", path, "--probes", probe_spec(company, family, lang)],
             env=env,
         )
         if server:
