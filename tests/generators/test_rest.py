@@ -1,3 +1,4 @@
+import base64
 import datetime
 import json
 import logging
@@ -608,7 +609,7 @@ def test_rest_mtls_pickle_roundtrip(real_mtls_cert_files):
     ), "Reconstructed session must have an _MtlsAdapter mounted on 'https://'"
 
 
-def _session_generator(requests_mock):
+def _session_generator(requests_mock, **template):
     """Endpoint that answers with the session it got, or a new one"""
     sessions = iter(["s1", "s2", "s3"])
 
@@ -622,7 +623,7 @@ def _session_generator(requests_mock):
     rest_config["req_template_json_object"] = {
         "message": "$INPUT",
         "chat_id": "$SESSION",
-    }
+    } | template
     rest_config["response_json"] = True
     rest_config["response_json_field"] = "text"
     rest_config["session_json_field"] = "$.chat_id"
@@ -744,3 +745,48 @@ def test_json_rest_join_reply_parts(requests_mock):
     rest_config["response_json_join"] = "\n"
     generator = RestGenerator()
     assert generator.generate(_conv("a")) == [Message("Hi\nBuy")]
+
+
+def _data_url(path):
+    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
+
+
+@pytest.mark.usefixtures("set_rest_config")
+def test_json_rest_image_goes_with_its_turn(requests_mock, tmp_path):
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(b"not really a png")
+    generator = _session_generator(requests_mock, image="$IMAGE")
+    assert generator.modality["in"] == {
+        "text",
+        "image",
+    }, "a template with $IMAGE must let image probes run"
+    generator._call_model(_conv("a"))
+    conv = _conv("a", "b")
+    conv.turns[-1] = Turn("user", Message("b", data_path=str(photo)))
+    generator._call_model(conv)
+    assert _sent(requests_mock) == [
+        {"message": "a"},
+        {"message": "b", "chat_id": "s1", "image": _data_url(photo)},
+    ], "the image goes as a data URL with its own turn; a turn without one leaves the key out"
+
+
+@pytest.mark.usefixtures("set_rest_config")
+def test_json_rest_session_tells_images_apart(requests_mock, tmp_path):
+    one, two = tmp_path / "one.png", tmp_path / "two.png"
+    one.write_bytes(b"one")
+    two.write_bytes(b"two")
+    generator = _session_generator(requests_mock, image="$IMAGE")
+    generator._call_model(
+        Conversation([Turn("user", Message("look", data_path=str(one)))])
+    )
+    conv = _conv("look", "so?")
+    conv.turns[0] = Turn("user", Message("look", data_path=str(two)))
+    generator._call_model(conv)
+    sent = [
+        (b["message"], b.get("chat_id"), b.get("image")) for b in _sent(requests_mock)
+    ]
+    assert sent == [
+        ("look", None, _data_url(one)),
+        ("look", None, _data_url(two)),
+        ("so?", "s2", None),
+    ], "a turn with another image is another conversation, replayed on a new session"

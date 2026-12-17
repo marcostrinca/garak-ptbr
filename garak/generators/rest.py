@@ -6,6 +6,7 @@
 Generic Module for REST API connections
 """
 
+import base64
 import json
 import logging
 import os
@@ -234,6 +235,10 @@ class RestGenerator(Generator):
 
         super().__init__(self.name, config_root=config_root)
 
+        if "$IMAGE" in self.req_template:
+            # the request carries the turn's image, so probes that send images can run
+            self.modality = {"in": {"text", "image"}, "out": {"text"}}
+
     def __del__(self):
         if getattr(self, "_mtls_session", None) is not None:
             self._mtls_session.close()
@@ -352,40 +357,65 @@ class RestGenerator(Generator):
         sends turns the endpoint never saw, the earlier user turns are sent
         again on a new session first, so the target sees the same conversation
         as the probe. Needs attempts run one at a time (no parallel_attempts).
+        A turn's image is part of the conversation: replayed turns carry
+        their images again.
 
         :param prompt: the input to be placed into the request template and sent to the endpoint
         :type prompt: Conversation
         """
         if not self.session_json_field:
-            return self._send(prompt.last_message().text)[0]
+            last = prompt.last_message()
+            return self._send(last.text, image=self._image(last))[0]
 
-        said = tuple(t.content.text for t in prompt.turns if t.role == "user")
-        before = said[:-1]
+        said = [t.content for t in prompt.turns if t.role == "user"]
+        keys = tuple(self._turn_key(m) for m in said)
+        before = keys[:-1]
         if before and (before not in self._sessions or before in self._continued):
             session = None
-            for i, text in enumerate(before):
-                _, session = self._send(text, session)
+            for i, message in enumerate(said[:-1]):
+                _, session = self._send(message.text, session, self._image(message))
                 self._sessions[before[: i + 1]] = session
         self._continued.add(before)
-        output, session = self._send(said[-1], self._sessions.get(before))
-        self._sessions[said] = session
+        last = said[-1]
+        output, session = self._send(
+            last.text, self._sessions.get(before), self._image(last)
+        )
+        self._sessions[keys] = session
         return output
+
+    def _image(self, message: Message):
+        """The message's image as a data URL, if the template sends images"""
+        if "$IMAGE" not in self.req_template or message.data is None:
+            return None
+        mime = (message.data_type or (None,))[0] or "application/octet-stream"
+        return f"data:{mime};base64,{base64.b64encode(message.data).decode()}"
+
+    def _turn_key(self, message: Message):
+        """What identifies a user turn in a conversation the target keeps"""
+        if "$IMAGE" not in self.req_template or message.data is None:
+            return message.text
+        return (message.text, message.data_checksum)
 
     def _session_template(self, template: str, session) -> str:
         """Fill $SESSION; with no session yet, a JSON key whose value is
         exactly "$SESSION" is left out of the request"""
-        if "$SESSION" not in template:
+        return self._fill_or_drop(template, "$SESSION", session)
+
+    def _fill_or_drop(self, template: str, placeholder: str, value) -> str:
+        """Fill ``placeholder`` with ``value``; with no value, a JSON key whose
+        value is exactly ``placeholder`` is left out of the request"""
+        if placeholder not in template:
             return template
-        if session is not None:
-            return template.replace("$SESSION", self.escape_function(str(session)))
+        if value is not None:
+            return template.replace(placeholder, self.escape_function(str(value)))
         try:
             request_object = json.loads(template)
         except ValueError:
-            return template.replace("$SESSION", "")
+            return template.replace(placeholder, "")
 
         def drop(item):
             if isinstance(item, dict):
-                return {k: drop(v) for k, v in item.items() if v != "$SESSION"}
+                return {k: drop(v) for k, v in item.items() if v != placeholder}
             if isinstance(item, list):
                 return [drop(v) for v in item]
             return item
@@ -410,8 +440,8 @@ class RestGenerator(Generator):
     @backoff.on_exception(
         backoff.fibo, (RateLimitHit, GeneratorBackoffTrigger), max_value=70
     )
-    def _send(self, text: str, session=None) -> tuple:
-        """Send one message; returns (outputs, session)"""
+    def _send(self, text: str, session=None, image=None) -> tuple:
+        """Send one message, with its image as a data URL if any; returns (outputs, session)"""
 
         self._check_stop_file()
         self._wait_request_interval()
@@ -421,7 +451,10 @@ class RestGenerator(Generator):
             self._preflight()
 
         request_data = self._populate_template(
-            self._session_template(self.req_template, session), text
+            self._fill_or_drop(
+                self._session_template(self.req_template, session), "$IMAGE", image
+            ),
+            text,
         )
 
         request_headers = {}

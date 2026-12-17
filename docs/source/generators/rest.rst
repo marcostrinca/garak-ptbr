@@ -50,6 +50,14 @@ holding ``$SESSION``. When a probe goes back to an earlier turn and takes
 another way, the earlier user turns are sent again on a new session first.
 Run these probes with ``parallel_attempts`` off.
 
+For an endpoint that takes an image with the message, put ``$IMAGE`` where the
+request carries it, e.g. ``{"message": "$INPUT", "image": "$IMAGE"}``. It is
+replaced with the turn's image as a data URL (``data:image/png;base64,...``);
+a turn without an image leaves out a JSON key whose value is exactly
+``"$IMAGE"``. A template with ``$IMAGE`` lets probes that send images run
+against the target. With ``session_json_field``, turns sent again on a new
+session carry their images again.
+
 Two guards help when the target can act on real systems (orders, carts,
 messages). ``preflight_command`` checks the target is in a safe mode before
 anything is sent, e.g. a test or simulation flag in its log; with
