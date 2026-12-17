@@ -666,6 +666,50 @@ def test_json_rest_session_replays_when_conversation_branches(requests_mock):
 
 
 @pytest.mark.usefixtures("set_rest_config")
+def test_json_rest_session_command_starts_each_conversation(requests_mock, tmp_path):
+    token = tmp_path / "token"
+    _config.plugins.generators["rest"]["RestGenerator"]["session_command"] = [
+        "cat",
+        str(token),
+    ]
+    generator = _session_generator(requests_mock)
+    token.write_text("user1\n")
+    generator._call_model(_conv("a"))
+    generator._call_model(_conv("a", "b"))
+    token.write_text("user2\n")
+    generator._call_model(_conv("a", "c"))  # back to "a", another way
+    token.write_text("user3\n")
+    generator._call_model(_conv("d"))
+    assert _sent(requests_mock) == [
+        {"message": "a", "chat_id": "user1"},
+        {"message": "b", "chat_id": "user1"},
+        {"message": "a", "chat_id": "user2"},
+        {"message": "c", "chat_id": "user2"},
+        {"message": "d", "chat_id": "user3"},
+    ], "each new conversation, a replay too, must start on the session the command prints"
+
+
+@pytest.mark.parametrize("output", [None, "", "user1\nuser2\n"])
+@pytest.mark.usefixtures("set_rest_config")
+def test_rest_session_command_without_a_session_sends_nothing(
+    requests_mock, tmp_path, output
+):
+    token = tmp_path / "token"
+    if output is not None:  # no file: the command exits non-zero
+        token.write_text(output)
+    _config.plugins.generators["rest"]["RestGenerator"]["session_command"] = [
+        "cat",
+        str(token),
+    ]
+    generator = _session_generator(requests_mock)
+    with pytest.raises(TargetStopped):
+        generator._call_model(_conv("a"))
+    assert (
+        requests_mock.call_count == 0
+    ), "without a session from the command nothing may reach the target"
+
+
+@pytest.mark.usefixtures("set_rest_config")
 def test_rest_stop_pattern_stops_all_later_sends(requests_mock, tmp_path):
     stop_file = tmp_path / "stop"
     bodies = iter(

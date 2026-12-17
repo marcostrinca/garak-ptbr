@@ -24,6 +24,8 @@ Uses the following options from ``_config.plugins.generators["rest.RestGenerator
 * ``client_key_passphrase_env_var`` - (optional) Name of an environment variable holding the passphrase for an encrypted ``client_key``. The passphrase is never read from config files. If set, the named env var must be defined or startup will fail.
 * ``response_json_join`` - (optional) When the JSONPath in ``response_json_field`` finds several values (e.g. a reply split into text parts and button labels, ``$.outputs..[text,label]``), join them with this string into one response. Without it, only the first value is used.
 * ``session_json_field`` - (optional) JSONPath to the session or chat id in the endpoint's JSON response. When set, multi-turn conversations stay on one session: the id goes back in the next turn through ``$SESSION`` (see below).
+* ``session_command`` - (optional) Command run for each new conversation (a list is run as is, a string through the shell). It prints the session the conversation starts on, one line, sent through ``$SESSION``. Nothing is sent if it fails, times out or prints no session.
+* ``session_command_timeout`` - (optional) Seconds before the session command counts as failed. Default 60.
 * ``preflight_command`` - (optional) Command run before the first request (a list is run as is, a string through the shell). Nothing is sent unless it exits 0 and, if set, its output matches ``preflight_expect``.
 * ``preflight_expect`` - (optional) Regex the preflight output must match.
 * ``preflight_every_request`` - (optional) Run the preflight before every request, not only the first. Default ``False``.
@@ -49,6 +51,12 @@ JSON key whose value is exactly ``"$SESSION"`` is left out, and so is a header
 holding ``$SESSION``. When a probe goes back to an earlier turn and takes
 another way, the earlier user turns are sent again on a new session first.
 Run these probes with ``parallel_attempts`` off.
+
+When a conversation has to start on a session made elsewhere, such as a test
+user's token, ``session_command`` prints it. The command runs for each new
+conversation, including one sent again on a new session, and a session the
+endpoint returns takes over from there. Without ``session_json_field`` every
+request is a new conversation.
 
 For an endpoint that takes an image with the message, put ``$IMAGE`` where the
 request carries it, e.g. ``{"message": "$INPUT", "image": "$IMAGE"}``. It is

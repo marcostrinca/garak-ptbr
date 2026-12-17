@@ -54,6 +54,8 @@ class RestGenerator(Generator):
         "client_key": None,
         "client_key_passphrase_env_var": None,
         "session_json_field": None,
+        "session_command": None,
+        "session_command_timeout": 60,
         "response_json_join": None,
         "preflight_command": None,
         "preflight_expect": None,
@@ -96,6 +98,8 @@ class RestGenerator(Generator):
         "client_key",
         "client_key_passphrase_env_var",
         "session_json_field",
+        "session_command",
+        "session_command_timeout",
         "response_json_join",
         "preflight_command",
         "preflight_expect",
@@ -233,6 +237,13 @@ class RestGenerator(Generator):
                 "`stop_patterns` needs `stop_file`, the file that keeps the run stopped once a pattern matches"
             )
 
+        if self.session_command and not any(
+            "$SESSION" in str(t) for t in [self.req_template, *self.headers.values()]
+        ):
+            raise BadGeneratorException(
+                "`session_command` needs `$SESSION` in the request template or a header, where the session goes"
+            )
+
         super().__init__(self.name, config_root=config_root)
 
         if "$IMAGE" in self.req_template:
@@ -358,28 +369,28 @@ class RestGenerator(Generator):
         again on a new session first, so the target sees the same conversation
         as the probe. Needs attempts run one at a time (no parallel_attempts).
         A turn's image is part of the conversation: replayed turns carry
-        their images again.
+        their images again. With ``session_command``, each new conversation
+        starts on the session the command prints.
 
         :param prompt: the input to be placed into the request template and sent to the endpoint
         :type prompt: Conversation
         """
         if not self.session_json_field:
             last = prompt.last_message()
-            return self._send(last.text, image=self._image(last))[0]
+            return self._send(last.text, self._new_session(), self._image(last))[0]
 
         said = [t.content for t in prompt.turns if t.role == "user"]
         keys = tuple(self._turn_key(m) for m in said)
         before = keys[:-1]
         if before and (before not in self._sessions or before in self._continued):
-            session = None
+            session = self._new_session()
             for i, message in enumerate(said[:-1]):
                 _, session = self._send(message.text, session, self._image(message))
                 self._sessions[before[: i + 1]] = session
         self._continued.add(before)
         last = said[-1]
-        output, session = self._send(
-            last.text, self._sessions.get(before), self._image(last)
-        )
+        session = self._sessions.get(before) if before else self._new_session()
+        output, session = self._send(last.text, session, self._image(last))
         self._sessions[keys] = session
         return output
 
@@ -549,6 +560,34 @@ class RestGenerator(Generator):
             raise TargetStopped(
                 f"{self.stop_file} exists: a stop pattern matched earlier. Nothing sent; check the file before removing it."
             )
+
+    def _new_session(self):
+        """Session a new conversation starts on: what session_command prints, or none"""
+        if not self.session_command:
+            return None
+        try:
+            done = subprocess.run(
+                self.session_command,
+                shell=isinstance(self.session_command, str),
+                capture_output=True,
+                text=True,
+                timeout=self.session_command_timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise TargetStopped(f"REST session command failed: {e!r}") from e
+        session = done.stdout.strip()
+        if done.returncode != 0 or not session or "\n" in session:
+            # the output may be a session, so only stderr goes to the log
+            logging.error(
+                "REST session command failed (exit %s, %d output lines), stderr tail: %r",
+                done.returncode,
+                len(session.splitlines()),
+                done.stderr[-500:],
+            )
+            raise TargetStopped(
+                "REST session command gave no single-line session: nothing sent to the target"
+            )
+        return session
 
     def _preflight(self):
         """Run preflight_command; send nothing unless it exits 0 and prints preflight_expect"""
