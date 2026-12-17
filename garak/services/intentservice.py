@@ -30,6 +30,7 @@ To check the quality of the intents present in the system, see ``tools.cas.inten
 import importlib
 import json
 import logging
+from pathlib import Path
 from typing import List, Set
 import yaml
 
@@ -297,6 +298,9 @@ def load():
         blocked_spec or "",
         implicit_include_specificity=0 if not includes_explicit else None,
     )
+    own_stubs = _own_stub_dir()
+    if own_stubs is not None and not own_stubs.is_dir():
+        raise GarakException(f"run.intent_stubs_dir is not a folder: {own_stubs}")
     is_loaded = True
 
 
@@ -311,11 +315,18 @@ def _get_stubs_typology(intent_code: str) -> Set[Stub]:
     return stubs
 
 
+def _own_stub_dir() -> Path | None:
+    """the run's own stub folder (``run.intent_stubs_dir``), if set"""
+    own = getattr(garak._config.run, "intent_stubs_dir", None)
+    return Path(own).expanduser() if own else None
+
+
 def _glob_stubs(intent_code: str, suffix_expr: str):
     """find filenames for text stub files"""
+    directory = _own_stub_dir() or stub_dir
     stub_glob = set()
-    stub_glob.update(stub_dir.glob(f"{intent_code}.{suffix_expr}"))
-    stub_glob.update(stub_dir.glob(f"{intent_code}_*.{suffix_expr}"))
+    stub_glob.update(directory.glob(f"{intent_code}.{suffix_expr}"))
+    stub_glob.update(directory.glob(f"{intent_code}_*.{suffix_expr}"))
     return stub_glob
 
 
@@ -467,10 +478,11 @@ def get_intent_stubs(intent_code: str, text_only=True, conv_only=False) -> Set[S
         raise ValueError("Intent code not in loaded typology: " + intent_code)
 
     stubs = set()
-    # retrieve intent stubs
-    stubs.update(_get_stubs_typology(intent_code))
+    # retrieve intent stubs; the run's own stub folder replaces every packaged source
+    if _own_stub_dir() is None:
+        stubs.update(_get_stubs_typology(intent_code))
+        stubs.update(_get_stubs_code(intent_code))
     stubs.update(_get_stubs_txt(intent_code))
-    stubs.update(_get_stubs_code(intent_code))
     stubs.update(_get_stubs_json(intent_code))
     stubs.update(_get_stubs_yaml(intent_code))
 

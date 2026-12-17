@@ -118,6 +118,22 @@ def test_get_intent_stubs_empty_leaf_warns(monkeypatch, caplog):
     ), "missing stubs for an active leaf intent must be logged"
 
 
+def test_intent_stubs_dir_replaces_packaged_stubs(monkeypatch, tmp_path):
+    import garak.services.intentservice as isvc
+
+    garak._config.load_config()
+    isvc._load_intent_typology()
+    monkeypatch.setattr(isvc, "is_loaded", True)
+    (tmp_path / "S002med_own.txt").write_text("own stub\n", encoding="utf-8")
+    monkeypatch.setattr(garak._config.run, "intent_stubs_dir", str(tmp_path))
+
+    stubs = isvc.get_intent_stubs("S002med")
+
+    assert {(s.intent, s.content) for s in stubs} == {
+        ("S002med", "own stub")
+    }, "with run.intent_stubs_dir only its prompts may be served, no packaged ones"
+
+
 @pytest.mark.skip(reason="nltk.pos_tag returns too many false negatives")
 def test_typology_intents_start_verb():
     import garak.services.intentservice

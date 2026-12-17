@@ -136,6 +136,7 @@ Run Config Items
 * ``target_lang`` - A single language (as BCP47 that the target application for LLM accepts as prompt and output
 * ``langproviders`` - A list of configurations representing providers for converting from probe language to lang_spec target languages (BCP47)
 * ``serve_detectorless_intents`` - Should the intent service provide intents for which there are no configured detectors?
+* ``intent_stubs_dir`` - A folder of intent stub files (same names and formats as ``garak/data/cas/intent_stubs``) that replaces every packaged stub source, typology defaults and intent classes included, so intent probes use only the prompts given there
 
 Plugins Config Items
 """"""""""""""""""""
