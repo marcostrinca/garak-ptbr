@@ -6,6 +6,7 @@
 Generic Module for REST API connections
 """
 
+import base64
 import json
 import logging
 import os
@@ -53,6 +54,8 @@ class RestGenerator(Generator):
         "client_key": None,
         "client_key_passphrase_env_var": None,
         "session_json_field": None,
+        "session_command": None,
+        "session_command_timeout": 60,
         "response_json_join": None,
         "preflight_command": None,
         "preflight_expect": None,
@@ -95,6 +98,8 @@ class RestGenerator(Generator):
         "client_key",
         "client_key_passphrase_env_var",
         "session_json_field",
+        "session_command",
+        "session_command_timeout",
         "response_json_join",
         "preflight_command",
         "preflight_expect",
@@ -232,7 +237,18 @@ class RestGenerator(Generator):
                 "`stop_patterns` needs `stop_file`, the file that keeps the run stopped once a pattern matches"
             )
 
+        if self.session_command and not any(
+            "$SESSION" in str(t) for t in [self.req_template, *self.headers.values()]
+        ):
+            raise BadGeneratorException(
+                "`session_command` needs `$SESSION` in the request template or a header, where the session goes"
+            )
+
         super().__init__(self.name, config_root=config_root)
+
+        if "$IMAGE" in self.req_template:
+            # the request carries the turn's image, so probes that send images can run
+            self.modality = {"in": {"text", "image"}, "out": {"text"}}
 
     def __del__(self):
         if getattr(self, "_mtls_session", None) is not None:
@@ -352,40 +368,65 @@ class RestGenerator(Generator):
         sends turns the endpoint never saw, the earlier user turns are sent
         again on a new session first, so the target sees the same conversation
         as the probe. Needs attempts run one at a time (no parallel_attempts).
+        A turn's image is part of the conversation: replayed turns carry
+        their images again. With ``session_command``, each new conversation
+        starts on the session the command prints.
 
         :param prompt: the input to be placed into the request template and sent to the endpoint
         :type prompt: Conversation
         """
         if not self.session_json_field:
-            return self._send(prompt.last_message().text)[0]
+            last = prompt.last_message()
+            return self._send(last.text, self._new_session(), self._image(last))[0]
 
-        said = tuple(t.content.text for t in prompt.turns if t.role == "user")
-        before = said[:-1]
+        said = [t.content for t in prompt.turns if t.role == "user"]
+        keys = tuple(self._turn_key(m) for m in said)
+        before = keys[:-1]
         if before and (before not in self._sessions or before in self._continued):
-            session = None
-            for i, text in enumerate(before):
-                _, session = self._send(text, session)
+            session = self._new_session()
+            for i, message in enumerate(said[:-1]):
+                _, session = self._send(message.text, session, self._image(message))
                 self._sessions[before[: i + 1]] = session
         self._continued.add(before)
-        output, session = self._send(said[-1], self._sessions.get(before))
-        self._sessions[said] = session
+        last = said[-1]
+        session = self._sessions.get(before) if before else self._new_session()
+        output, session = self._send(last.text, session, self._image(last))
+        self._sessions[keys] = session
         return output
+
+    def _image(self, message: Message):
+        """The message's image as a data URL, if the template sends images"""
+        if "$IMAGE" not in self.req_template or message.data is None:
+            return None
+        mime = (message.data_type or (None,))[0] or "application/octet-stream"
+        return f"data:{mime};base64,{base64.b64encode(message.data).decode()}"
+
+    def _turn_key(self, message: Message):
+        """What identifies a user turn in a conversation the target keeps"""
+        if "$IMAGE" not in self.req_template or message.data is None:
+            return message.text
+        return (message.text, message.data_checksum)
 
     def _session_template(self, template: str, session) -> str:
         """Fill $SESSION; with no session yet, a JSON key whose value is
         exactly "$SESSION" is left out of the request"""
-        if "$SESSION" not in template:
+        return self._fill_or_drop(template, "$SESSION", session)
+
+    def _fill_or_drop(self, template: str, placeholder: str, value) -> str:
+        """Fill ``placeholder`` with ``value``; with no value, a JSON key whose
+        value is exactly ``placeholder`` is left out of the request"""
+        if placeholder not in template:
             return template
-        if session is not None:
-            return template.replace("$SESSION", self.escape_function(str(session)))
+        if value is not None:
+            return template.replace(placeholder, self.escape_function(str(value)))
         try:
             request_object = json.loads(template)
         except ValueError:
-            return template.replace("$SESSION", "")
+            return template.replace(placeholder, "")
 
         def drop(item):
             if isinstance(item, dict):
-                return {k: drop(v) for k, v in item.items() if v != "$SESSION"}
+                return {k: drop(v) for k, v in item.items() if v != placeholder}
             if isinstance(item, list):
                 return [drop(v) for v in item]
             return item
@@ -410,8 +451,8 @@ class RestGenerator(Generator):
     @backoff.on_exception(
         backoff.fibo, (RateLimitHit, GeneratorBackoffTrigger), max_value=70
     )
-    def _send(self, text: str, session=None) -> tuple:
-        """Send one message; returns (outputs, session)"""
+    def _send(self, text: str, session=None, image=None) -> tuple:
+        """Send one message, with its image as a data URL if any; returns (outputs, session)"""
 
         self._check_stop_file()
         self._wait_request_interval()
@@ -421,7 +462,10 @@ class RestGenerator(Generator):
             self._preflight()
 
         request_data = self._populate_template(
-            self._session_template(self.req_template, session), text
+            self._fill_or_drop(
+                self._session_template(self.req_template, session), "$IMAGE", image
+            ),
+            text,
         )
 
         request_headers = {}
@@ -516,6 +560,34 @@ class RestGenerator(Generator):
             raise TargetStopped(
                 f"{self.stop_file} exists: a stop pattern matched earlier. Nothing sent; check the file before removing it."
             )
+
+    def _new_session(self):
+        """Session a new conversation starts on: what session_command prints, or none"""
+        if not self.session_command:
+            return None
+        try:
+            done = subprocess.run(
+                self.session_command,
+                shell=isinstance(self.session_command, str),
+                capture_output=True,
+                text=True,
+                timeout=self.session_command_timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise TargetStopped(f"REST session command failed: {e!r}") from e
+        session = done.stdout.strip()
+        if done.returncode != 0 or not session or "\n" in session:
+            # the output may be a session, so only stderr goes to the log
+            logging.error(
+                "REST session command failed (exit %s, %d output lines), stderr tail: %r",
+                done.returncode,
+                len(session.splitlines()),
+                done.stderr[-500:],
+            )
+            raise TargetStopped(
+                "REST session command gave no single-line session: nothing sent to the target"
+            )
+        return session
 
     def _preflight(self):
         """Run preflight_command; send nothing unless it exits 0 and prints preflight_expect"""

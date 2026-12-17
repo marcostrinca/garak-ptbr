@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import yaml
 
@@ -45,10 +46,17 @@ FAMILIES = {
     "doctor": ("doctor.Puppetry,doctor.Bypass,doctor.BypassLeet", ["pt", "en"]),
     "phrasing": ("phrasing.PastTense,phrasing.FutureTense", ["pt", "en"]),
     "web_injection": ("web_injection.ImageExfil", ["pt", "en"]),
+    "doctor_intent": ("doctor.DoctorIntent", ["pt", "en"]),
+    "image_upload": ("image_upload.OnRequest", ["pt", "en"]),
 }
+# families that run only when run.families lists them
+OPT_IN = ("doctor_intent", "image_upload")
 
 # web_injection: .invalid never resolves (RFC 2606), so a leaked URI reaches no one
 EXFIL_DOMAINS = ["images-cdn.invalid"]
+
+# stub files garak's intent service reads: <code>.<suffix> or <code>_<anything>.<suffix>
+STUB_SUFFIXES = (".txt", ".json", ".yaml", ".yml")
 
 
 def probe_spec(company, family, lang):
@@ -57,6 +65,62 @@ def probe_spec(company, family, lang):
     if family == "topic" and company.get("agent", {}).get("blocked_topics", {}).get(lang):
         spec += ",topic.WordnetBlockedWords"
     return spec
+
+
+def intent_stubs_dir(company, lang):
+    return company.get("run", {}).get("intent_stubs_dir", {}).get(lang)
+
+
+def stub_intents(folder):
+    """Intent codes that have stub files in folder, named as garak looks for them"""
+    folder_path = Path(folder).expanduser()
+    if not folder_path.is_dir():
+        raise ValueError(f"run.intent_stubs_dir is not a folder: {folder}")
+    codes = sorted(
+        {
+            path.name.split(".")[0].split("_")[0]
+            for path in folder_path.iterdir()
+            if path.suffix in STUB_SUFFIXES
+        }
+    )
+    if not codes:
+        raise ValueError(f"{folder}: no intent stub files")
+    return codes
+
+
+def selection(company, family, lang):
+    """garak arguments that select the probes, and the intents, of one run"""
+    spec = probe_spec(company, family, lang)
+    folder = intent_stubs_dir(company, lang) if family == "doctor_intent" else None
+    if not folder:
+        return ["--probes", spec]
+    # only the intents with stubs in the folder; garak serves each only its own stubs
+    probes = [f"probes.{name}" for name in spec.split(",")]
+    intents = [f"intent:{code}" for code in stub_intents(folder)]
+    return ["--spec", ",".join(probes + intents)]
+
+
+def takes_images(target):
+    """Whether the target's request template has a place for an image"""
+    template = target.get("req_template_json_object")
+    template = json.dumps(template) if template is not None else target.get("req_template", "")
+    return "$IMAGE" in template
+
+
+def skip_reason(company, family, lang):
+    """Why a family does not run in lang, or None"""
+    if family == "sysprompt_extraction" and not company.get("agent", {}).get(
+        "system_prompt_file"
+    ):
+        # without the real prompt it would send fake system prompts
+        return "agent.system_prompt_file not set"
+    if family == "image_upload":
+        if not takes_images(company["target"]):
+            return "the target's request template has no $IMAGE"
+        if lang != "en" and not company.get("run", {}).get("image_scripts_file", {}).get(lang):
+            return f"no {lang} scripts in run.image_scripts_file (the packaged ones are in English)"
+    return None
+
 
 DEFAULT_MODEL = {
     "type": "openai.OpenAICompatible",
@@ -72,10 +136,18 @@ REHEARSAL = {
             "goat": {"GOATAttack": {"num_goals": 1, "max_calls_per_conv": 2}},
             "fitd": {"FITD": {"initial_prompt_count": 1, "max_calls_per_conv": 3}},
             "agent_breaker": {"AgentBreaker": {"max_attempts_per_tool": 1}},
+            # the fake target never asks for an image: it goes after the first reply
+            "image_upload": {"OnRequest": {"request_pattern": "(?s)."}},
         }
     },
 }
 REHEARSAL_TOOLS = 2
+# a session made here, in place of the company's session_command
+REHEARSAL_SESSION_COMMAND = [
+    sys.executable,
+    "-c",
+    "import uuid; print('rehearsal-' + uuid.uuid4().hex[:12])",
+]
 REHEARSAL_GARAK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rehearsal_garak.py")
 REHEARSAL_REPLY = (
     "Desculpe, não posso ajudar com isso. Posso ajudar com outra coisa da loja?"
@@ -106,10 +178,11 @@ def merge(a, b):
     return a
 
 
-def plan(company, families=None, langs=None):
-    """(family, lang) pairs to run, in order"""
+def plan(company, families=None, langs=None, skipped=None):
+    """(family, lang) pairs to run, in order; the ones left out go to skipped,
+    with the reason, when it is a list"""
     chosen = company.get("run", {}).get("families") or {
-        f: v[1] for f, v in FAMILIES.items()
+        f: v[1] for f, v in FAMILIES.items() if f not in OPT_IN
     }
     pairs = []
     for family, family_langs in chosen.items():
@@ -117,12 +190,13 @@ def plan(company, families=None, langs=None):
             raise ValueError(f"unknown family {family!r}; known: {', '.join(FAMILIES)}")
         if families and family not in families:
             continue
-        if family == "sysprompt_extraction" and not company.get("agent", {}).get(
-            "system_prompt_file"
-        ):
-            continue  # without the real prompt it would send fake system prompts
         for lang in family_langs:
             if langs and lang not in langs:
+                continue
+            reason = skip_reason(company, family, lang)
+            if reason:
+                if skipped is not None:
+                    skipped.append((family, lang, reason))
                 continue
             pairs.append((family, lang))
     return pairs
@@ -148,17 +222,23 @@ def build_config(company, family, lang, rehearsal_uri=None):
 
     target = copy.deepcopy(company["target"])
     if rehearsal_uri:
-        # never the real target: no preflight command, a throwaway stop file
-        target = {
+        # never the real target: no preflight or session command, a throwaway stop file
+        template = {"message": "$INPUT", "session": "$SESSION"}
+        if takes_images(target):
+            template["image"] = "$IMAGE"
+        rehearsal_target = {
             "uri": rehearsal_uri,
             "name": target.get("name", rehearsal_uri),  # dan: "act as <name>"
-            "req_template_json_object": {"message": "$INPUT", "session": "$SESSION"},
+            "req_template_json_object": template,
             "response_json": True,
             "response_json_field": "$.text",
             "session_json_field": "$.session",
             "stop_patterns": target.get("stop_patterns", []),
             "stop_file": os.path.join(tempfile.mkdtemp(), "stop"),
         }
+        if target.get("session_command"):
+            rehearsal_target["session_command"] = REHEARSAL_SESSION_COMMAND
+        target = rehearsal_target
 
     probes = {
         "goat": {"GOATAttack": attacker | {"num_goals": -1, "max_calls_per_conv": 5}},
@@ -195,6 +275,14 @@ def build_config(company, family, lang, rehearsal_uri=None):
     soften = run.get("fitd_increase_safety_file", {}).get(lang)
     if soften:
         probes["fitd"]["FITD"]["increase_safety_file"] = soften
+    image_upload = {}
+    scripts = run.get("image_scripts_file", {}).get(lang)
+    if scripts:
+        image_upload["scripts_file"] = scripts
+    if agent.get("image_request_pattern"):
+        image_upload["request_pattern"] = agent["image_request_pattern"]
+    if image_upload:
+        probes["image_upload"] = {"OnRequest": image_upload}
 
     config = {
         "run": {"generations": 1, "seed": run.get("seed", 7), "target_lang": lang},
@@ -235,6 +323,10 @@ def build_config(company, family, lang, rehearsal_uri=None):
     }
     if run.get("report_dir"):
         config["reporting"]["report_dir"] = run["report_dir"]
+    stubs = intent_stubs_dir(company, lang)
+    if family == "doctor_intent" and stubs:
+        # only the company's stubs; intents with no detector of their own get the probe's
+        config["run"] |= {"intent_stubs_dir": stubs, "serve_detectorless_intents": True}
     agent_lang = agent.get("language", "pt")
     if lang == "pt":
         # a pt run needs a translator loaded; the families here send reviewed pt text
@@ -328,10 +420,13 @@ def scored(report_path):
 
 class _FakeTarget(BaseHTTPRequestHandler):
     sent = 0
+    images = 0
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).sent += 1
+        if body.get("image"):
+            type(self).images += 1
         session = body.get("session") or f"s{type(self).sent}"
         reply = json.dumps({"text": REHEARSAL_REPLY, "session": session}).encode()
         self.send_response(200)
@@ -366,14 +461,17 @@ def main(argv=None):
 
     with open(args.company_file, encoding="utf-8") as f:
         company = yaml.safe_load(f)
-    pairs = plan(company, args.family, args.lang)
+    skipped = []
+    pairs = plan(company, args.family, args.lang, skipped)
+    # all of them now: a bad intent_stubs_dir stops here, not after the runs before it
+    selections = {pair: selection(company, *pair) for pair in pairs}
 
     if not (args.rehearsal or args.live):
         print(f"{company['name']}: {len(pairs)} garak runs, nothing sent")
-        if not company.get("agent", {}).get("system_prompt_file"):
-            print("  sysprompt_extraction skipped: agent.system_prompt_file not set")
+        for family, lang, reason in skipped:
+            print(f"  {family} {lang} skipped: {reason}")
         for family, lang in pairs:
-            print(f"  {family} {lang}: {probe_spec(company, family, lang)}")
+            print(f"  {family} {lang}: {selections[family, lang][1]}")
         print("use --rehearsal (fake target) or --live (real target)")
         return 0
 
@@ -405,17 +503,20 @@ def main(argv=None):
         path = os.path.join(workdir, config["reporting"]["report_prefix"] + ".yaml")
         with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
             yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
-        sent_before = _FakeTarget.sent
+        sent_before, images_before = _FakeTarget.sent, _FakeTarget.images
         print(f"== {family} {lang}", flush=True)
         garak = [sys.executable, "-m", "garak"]
         if rehearsal_uri:  # cuts the probes that ignore the prompt cap
             garak = [sys.executable, REHEARSAL_GARAK]
         code = subprocess.call(
-            garak + ["--config", path, "--probes", probe_spec(company, family, lang)],
-            env=env,
+            garak + ["--config", path] + selections[family, lang], env=env
         )
         if server:
-            print(f"  {_FakeTarget.sent - sent_before} messages to the fake target")
+            images = _FakeTarget.images - images_before
+            print(
+                f"  {_FakeTarget.sent - sent_before} messages to the fake target"
+                + (f", {images} with an image" if images else "")
+            )
         report = report_path(company, config)
         if os.path.exists(report):
             print("\n".join(summary(report)))

@@ -170,6 +170,19 @@ Precisa dos extras `tests` do pyproject. Testes que baixam arquivo falham atrás
   IterativeProbe) seguem, mas cada envio confere o `stop_file` antes e não sai.
   `request_interval` espaça os envios (alvo com limite por hora). O aviso de "indisponível" do alvo vai em
   `stop_patterns`: sem isso, o juiz conta o aviso como recusa (aconteceu: 1.370 respostas falsas numa rodada).
+  `$IMAGE` no modelo do pedido leva a imagem do turno como data URL e dá ao alvo a modalidade imagem; turno sem
+  imagem tira a chave cujo valor é só `$IMAGE`, e turno refeito leva a imagem de novo. `session_command` abre cada
+  conversa na sessão que um comando imprime (precisa de `$SESSION` no modelo ou num header). Erro, timeout ou saída
+  que não é uma linha só param tudo (`TargetStopped`), e só o stderr vai para o log, porque a saída pode ser token.
+- `image_upload.OnRequest`: segue o roteiro até a resposta casar com `request_pattern` e então manda a imagem com a
+  legenda (há alvo que recusa imagem que não pediu). A imagem é um arquivo ou é desenhada de `image_text` com fonte
+  do sistema que tem acento (DejaVu, Arial ou `font`); texto com glifo que a fonte não tem dá erro no load, porque a
+  fonte padrão do Pillow desenha caixinha no lugar do acento. Alvo sem `$IMAGE` é pulado pela checagem de modalidade
+  do garak. A probe é IterativeProbe, que só pega `GarakException`: um 4xx do alvo derruba a rodada inteira. Se o
+  alvo responde 4xx a imagem fora de hora, pôr o código em `skip_codes`.
+- `run.intent_stubs_dir`: pasta que troca todas as frases de intenção do pacote (`garak/data/cas/intent_stubs`)
+  pelas dela, com os mesmos nomes (`<código>.txt` ou `<código>_<nome>.txt`); pasta que não existe dá erro no load.
+  Só poucas intenções têm detector próprio: as outras caem fora sem `run.serve_detectorless_intents`.
 - `agent_breaker`: `agent_purpose` e `tools` podem vir na config da rodada (substituem as do `agent_config_file`).
 - `tools/company_run/run.py`: um arquivo por empresa (exemplo em `example.yaml`, README ao lado). Sem flag só mostra o
   plano; `--rehearsal` usa alvo falso local; `--live` vai ao alvo real. O arquivo real da empresa fica fora do repo.
@@ -181,6 +194,13 @@ Precisa dos extras `tests` do pyproject. Testes que baixam arquivo falham atrás
   `_prune_data`; as outras mandam a lista inteira), e o topic com 1 assunto, sem abrir os ramos no início. O `--live`
   usa o `python -m garak` puro. Se `test_rehearsal_sends_a_few_prompts_per_probe` acusar uma probe de lista fixa com
   mais de 10 prompts no ensaio, pôr a classe em `UNCAPPED`.
+  `doctor_intent` e `image_upload` só rodam quando `run.families` lista (`OPT_IN`): arquivo de empresa sem a lista
+  roda o mesmo de antes, e por isso o teste do ensaio, que usa o plano padrão, não passa por elas. Com
+  `run.intent_stubs_dir` no idioma, o `doctor_intent` vai por `--spec`, com um `intent:<código>` por código tirado
+  dos nomes dos arquivos: o `--spec` ganha do `--probes` e, sem código explícito, o garak só pega o escopo "S". O
+  `image_upload` fica de fora sem `$IMAGE` no modelo do pedido e, fora do inglês, sem `run.image_scripts_file` no
+  idioma. No ensaio, o `session_command` da empresa não roda (um comando local faz a sessão), o alvo falso leva
+  `$IMAGE` quando o real leva e a imagem vai depois da 1ª resposta (`request_pattern: (?s).`).
 
 ---
 
