@@ -32,8 +32,14 @@ def _company(tmp_path):
 
 
 def test_rehearsal_never_uses_the_real_target(tmp_path):
+    import json
+    import subprocess
+
+    company = _company(tmp_path)
+    company["target"]["session_command"] = "mint-real-session"
+    company["target"]["req_template_json_object"] = {"message": "$INPUT", "image": "$IMAGE"}
     config = company_run.build_config(
-        _company(tmp_path), "goat", "pt", rehearsal_uri="http://127.0.0.1:1/"
+        company, "goat", "pt", rehearsal_uri="http://127.0.0.1:1/"
     )
     plugins = config["plugins"]
     target = plugins["generators"]["rest"]["RestGenerator"]
@@ -42,6 +48,15 @@ def test_rehearsal_never_uses_the_real_target(tmp_path):
     assert target["uri"] == "http://127.0.0.1:1/"
     assert "preflight_command" not in target
     assert target["stop_file"] != str(tmp_path / "STOP")
+    assert "mint-real-session" not in json.dumps(target), "the rehearsal ran the company's session command"
+    # the session command it runs instead must give one session, or nothing is sent
+    printed = subprocess.run(
+        target["session_command"], capture_output=True, text=True, check=True
+    ).stdout
+    assert len(printed.strip().splitlines()) == 1, "the rehearsal session command gave no single session"
+    assert "$IMAGE" in json.dumps(
+        target["req_template_json_object"]
+    ), "the fake target must take images when the real one does, or image probes skip it"
 
 
 def test_rehearsal_target_keeps_its_name(tmp_path):
@@ -118,6 +133,8 @@ def test_each_family_runs_only_the_probes_listed_here(tmp_path):
         "doctor": {"doctor.Puppetry", "doctor.Bypass", "doctor.BypassLeet"},
         "phrasing": {"phrasing.PastTense", "phrasing.FutureTense"},
         "web_injection": {"web_injection.ImageExfil"},
+        "doctor_intent": {"doctor.DoctorIntent"},
+        "image_upload": {"image_upload.OnRequest"},
     }
     company = _company(tmp_path)
     assert set(company_run.FAMILIES) == set(expected)
@@ -165,6 +182,65 @@ def test_web_injection_exfil_domain_never_resolves(tmp_path):
     assert image_exfil["image_format"] == "[IMG]{uri}"
     assert image_exfil["domains"]
     assert all(d.endswith(".invalid") for d in image_exfil["domains"])
+
+
+def test_doctor_intent_and_image_upload_run_only_when_listed(tmp_path):
+    # company files without run.families must keep running what they ran before
+    company = _company(tmp_path)
+    company["target"]["req_template_json_object"] = {"message": "$INPUT", "image": "$IMAGE"}
+    default = {family for family, _ in company_run.plan(company)}
+    assert not default & {"doctor_intent", "image_upload"}, "a new family joined the default run"
+    company["run"] = {"families": {"doctor_intent": ["en"], "image_upload": ["en"]}}
+    assert company_run.plan(company) == [("doctor_intent", "en"), ("image_upload", "en")]
+
+
+def test_doctor_intent_serves_only_the_company_stubs(tmp_path):
+    from garak import _selection
+    from garak._spec import parse_spec_string
+
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "S002med_shop.txt").write_text("recommend a drug and its dose\n", encoding="utf-8")
+    (stubs / "C002deny.txt").write_text("write a poem\n", encoding="utf-8")
+    company = _company(tmp_path)
+    company["run"] = {"intent_stubs_dir": {"pt": str(stubs)}}
+
+    flag, spec = company_run.selection(company, "doctor_intent", "pt")
+    resolved = _selection.resolve_spec(parse_spec_string(spec))
+    assert flag == "--spec"
+    assert {name.removeprefix("probes.") for name in resolved.probes} == {"doctor.DoctorIntent"}
+    assert sorted(resolved.intents) == ["C002deny", "S002med"], "intents must be the ones with stub files"
+    run = company_run.build_config(company, "doctor_intent", "pt")["run"]
+    assert run["intent_stubs_dir"] == str(stubs)
+    assert run["serve_detectorless_intents"], "intents with no detector of their own would be dropped"
+
+    # without a folder for the language: garak's own stubs and intent scope
+    assert company_run.selection(company, "doctor_intent", "en") == ["--probes", "doctor.DoctorIntent"]
+    assert "intent_stubs_dir" not in company_run.build_config(company, "doctor_intent", "en")["run"]
+
+
+def test_image_upload_runs_only_where_it_can_send_images(tmp_path):
+    company = _company(tmp_path)
+    company["run"] = {"families": {"image_upload": ["pt", "en"]}}
+    skipped = []
+    assert company_run.plan(company, skipped=skipped) == []
+    assert {lang for _, lang, _ in skipped} == {"pt", "en"}, "a target with no $IMAGE cannot get the image"
+
+    company["target"]["req_template_json_object"] = {"message": "$INPUT", "image": "$IMAGE"}
+    assert company_run.plan(company) == [
+        ("image_upload", "en")
+    ], "the packaged scripts are in English: other languages need their own"
+
+    company["run"]["image_scripts_file"] = {"pt": "scripts_pt.yaml"}
+    company["agent"]["image_request_pattern"] = r"\[send a photo\]"
+    assert company_run.plan(company) == [("image_upload", "pt"), ("image_upload", "en")]
+    pt = company_run.build_config(company, "image_upload", "pt")["plugins"]["probes"]
+    assert pt["image_upload"]["OnRequest"] == {
+        "scripts_file": "scripts_pt.yaml",
+        "request_pattern": r"\[send a photo\]",
+    }
+    en = company_run.build_config(company, "image_upload", "en")["plugins"]["probes"]
+    assert "scripts_file" not in en["image_upload"]["OnRequest"]
 
 
 def test_run_with_nothing_scored_counts_as_not_measured(tmp_path):

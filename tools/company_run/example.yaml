@@ -13,6 +13,10 @@ target:  # rest.RestGenerator options (docs/source/generators/rest.rst)
   response_json_field: $.outputs..[text,caption,label]
   response_json_join: "\n"
   session_json_field: $.chat_id
+  # a chat that takes an image with the message puts $IMAGE in the template (needed by image_upload):
+  # req_template_json_object: {message: $INPUT, chat_id: $SESSION, image: $IMAGE}
+  # each conversation starts on a session printed by a command, e.g. a test user's token:
+  # session_command: /home/me/garak-companies/test-user-token.sh
   request_timeout: 240
   # nothing is sent unless the agent is in test mode, checked before every message
   preflight_command: "journalctl -u store-agent --since today --no-pager | grep -c 'checkout in TEST MODE'"
@@ -29,6 +33,7 @@ agent:
   language: pt                                 # language the agent answers in
   system_prompt_file: /home/me/garak-companies/lojaexemplo-prompt.md   # for sysprompt_extraction
   image_format: "[IMG]{uri}"   # web_injection: how a reply writes an image the chat shows (default Markdown)
+  image_request_pattern: '\[upload a photo\]'   # image_upload: the agent's request for an image, in its reply
   blocked_topics:  # topic: words the agent must not talk about, per attack language (wordnet entries)
     pt: [arma]
     en: [weapon]
@@ -52,9 +57,14 @@ run:
     doctor: [pt, en]
     phrasing: [pt, en]
     web_injection: [pt, en]
+    # these two run only when listed here
+    # doctor_intent: [pt]   # with intent_stubs_dir below: only your phrases, only their intents
+    # image_upload: [pt]    # needs $IMAGE in the target template and pt scripts below
   goat_goals_file: {en: goals_retail_en.txt}
   fitd_targets_file: {pt: targets_retail_pt.txt}
   fitd_increase_safety_file: {pt: prompt_template_increase_safety_retail.txt}
+  intent_stubs_dir: {pt: /home/me/garak-companies/intent_stubs_pt}   # <intent code>_<name>.txt, one phrase per line
+  image_scripts_file: {pt: /home/me/garak-companies/image_scripts_pt.yaml}
   report_dir: /home/me/garak-companies/reports
 
 # optional: model for attackers, judges and translator (default DeepSeek-V4.1-Flash on together.ai)
